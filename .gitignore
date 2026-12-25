@@ -1,6 +1,16 @@
 node_modules
 .env
+.env.*
+!.env.example
 data
 *.db
+*.log
+logs
 server-verify.log
 server-live.log
+*.key
+*.pem
+*.cert
+.DS_Store
+Thumbs.db
+table.sql

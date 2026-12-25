@@ -2,8 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Sellytics — Log In</title>
+  <title>Sellytics — Order Alerts &amp; Digests for Print-on-Demand Sellers</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Sellytics helps print-on-demand sellers monitor live orders, catch shipping delays early, and receive weekly email digests.">
   <meta name="theme-color" content="#0f172a">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -13,42 +14,225 @@
   <link rel="icon" type="image/png" href="/icons/icon-192.png">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
   <link rel="stylesheet" href="style.css">
+  <style>
+    body.landing-body {
+      display: block;
+      height: auto;
+      min-height: 100vh;
+      background: #f8fafc;
+      color: #0f172a;
+      margin: 0;
+    }
+    .landing-nav {
+      background: #0f172a;
+      color: #ffffff;
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .landing-nav-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 16px;
+      color: #ffffff;
+      text-decoration: none;
+    }
+    .landing-nav-brand img {
+      width: 34px;
+      height: 34px;
+      border-radius: 6px;
+      object-fit: cover;
+    }
+    .landing-nav-links {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      font-size: 13px;
+    }
+    .landing-nav-links a {
+      color: #cbd5e1;
+      text-decoration: none;
+    }
+    .landing-nav-links a:hover {
+      color: #ffffff;
+      text-decoration: underline;
+    }
+    .landing-wrap {
+      max-width: 1060px;
+      margin: 0 auto;
+      padding: 36px 20px 24px;
+      display: grid;
+      grid-template-columns: 1.25fr 0.95fr;
+      gap: 28px;
+      align-items: start;
+    }
+    .landing-hero {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 28px;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+    }
+    .landing-badge {
+      display: inline-block;
+      background: #eef2ff;
+      color: #4338ca;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+    .landing-hero h1 {
+      font-size: 26px;
+      line-height: 1.25;
+      margin: 0 0 12px;
+      color: #0f172a;
+    }
+    .landing-hero p.lead {
+      font-size: 14px;
+      line-height: 1.6;
+      color: #475569;
+      margin: 0 0 20px;
+    }
+    .feature-list {
+      list-style: none;
+      padding: 0;
+      margin: 0 0 20px;
+      display: grid;
+      gap: 10px;
+    }
+    .feature-list li {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 13px;
+      line-height: 1.5;
+      color: #334155;
+    }
+    .feature-list li strong {
+      color: #0f172a;
+    }
+    .integration-box {
+      background: #f1f5f9;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 14px 16px;
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: #334155;
+    }
+    .integration-box h2 {
+      font-size: 13px;
+      margin: 0 0 6px;
+      color: #0f172a;
+    }
+    .landing-auth-card {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 28px;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+    }
+    .landing-auth-card .auth-brand {
+      margin-bottom: 18px;
+    }
+    .landing-auth-card h2 {
+      margin: 0 0 4px;
+      font-size: 20px;
+    }
+    @media (max-width: 860px) {
+      .landing-wrap {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
 </head>
-<body class="auth-body">
+<body class="landing-body">
 
-  <div class="auth-box">
-    <div class="auth-brand">
-      <img src="/img/logo.jpg" alt="Sellytics Logo" class="auth-logo" style="max-width: 220px; width: 100%; height: auto; border-radius: 10px; margin: 0 auto 16px; display: block; box-shadow: 0 4px 16px rgba(15,23,42,0.08);">
-      <h1>Log In to Sellytics</h1>
-      <p class="subtitle">Weekly updates and live analytics for your Etsy &amp; Printify stores.</p>
-    </div>
+  <header class="landing-nav">
+    <a href="/index.html" class="landing-nav-brand">
+      <img src="/img/logo.jpg" alt="Sellytics Logo">
+      <span>Sellytics</span>
+    </a>
+    <nav class="landing-nav-links" aria-label="Primary navigation">
+      <a href="/register.html">Create Account</a>
+      <a href="/privacy.html">Privacy Policy</a>
+      <a href="/terms.html">Terms of Service</a>
+      <a href="/impressum.html">Impressum</a>
+      <a href="mailto:support.sellytics@gmail.com" data-support-trigger="true">Contact Support</a>
+    </nav>
+  </header>
 
-    <form id="loginForm">
-      <label for="email">Email address</label>
-      <input type="email" id="email" name="email" placeholder="you@example.com" required autocomplete="email">
+  <main class="landing-wrap">
+    <section class="landing-hero" aria-labelledby="hero-heading">
+      <span class="landing-badge">For Print-on-Demand &amp; Independent Sellers</span>
+      <h1 id="hero-heading">Order Monitoring, Shipping Delay Alerts &amp; Weekly Store Digests</h1>
+      <p class="lead">
+        Sellytics is a lightweight merchant dashboard built for print-on-demand (POD) sellers. Connect your store securely to track recent orders, catch delayed shipments early, and receive automated digest emails.
+      </p>
 
-      <label for="password">Password</label>
-      <input type="password" id="password" name="password" placeholder="••••••••" required autocomplete="current-password">
+      <ul class="feature-list">
+        <li><strong>Live Order Feed &amp; Problem Alerts:</strong> Track order statuses (new, in production, shipped, delivered, delayed, or canceled) and receive browser push alerts when an order needs attention.</li>
+        <li><strong>Weekly Email Digests:</strong> Automated store summaries delivered directly to your inbox via Brevo.</li>
+        <li><strong>Encrypted Token Storage:</strong> Third-party store API tokens are encrypted at rest with AES-256-GCM and never exposed to the browser.</li>
+        <li><strong>Full Data Control:</strong> Sellers can delete their account and all stored store connections, orders, alerts, and push subscriptions directly from the dashboard at any time.</li>
+      </ul>
 
-      <button type="submit" id="loginBtn">Log In</button>
-    </form>
+      <div class="integration-box">
+        <h2>Current Integrations &amp; Data Use</h2>
+        <p style="margin: 0 0 6px;">
+          <strong>Live today:</strong> Printify store connection (read shop info, read orders, webhook order updates, and optional seller-triggered order cancellation).
+        </p>
+        <p style="margin: 0 0 6px;">
+          <strong>Planned (pending API review):</strong> Etsy shop and order integration to help Etsy + POD sellers monitor fulfillment timelines in one place. Sellytics is not yet live with Etsy and is not an official Etsy partner.
+        </p>
+        <p style="margin: 0;">
+          <strong>Data collected:</strong> Seller email (login &amp; digests), encrypted store API token, and order status/tracking summaries needed to power your dashboard and alerts. We do not sell data or use advertising trackers.
+        </p>
+      </div>
+    </section>
 
-    <div class="auth-switch">
-      Don't have an account yet?
-      <a href="/register.html" class="auth-link">Create an account &rarr;</a>
-    </div>
+    <section class="landing-auth-card" aria-label="Seller Sign In">
+      <div class="auth-brand">
+        <img src="/img/logo.jpg" alt="Sellytics Logo" class="auth-logo" style="max-width: 160px; width: 100%; height: auto; border-radius: 10px; margin: 0 auto 12px; display: block;">
+        <h2>Log In to Sellytics</h2>
+        <p class="subtitle">Access your merchant dashboard and live store digest.</p>
+      </div>
 
-    <p id="message"></p>
-  </div>
+      <form id="loginForm">
+        <label for="email">Email address</label>
+        <input type="email" id="email" name="email" placeholder="you@example.com" required autocomplete="email">
+
+        <label for="password">Password</label>
+        <input type="password" id="password" name="password" placeholder="••••••••" required autocomplete="current-password">
+
+        <button type="submit" id="loginBtn">Log In</button>
+      </form>
+
+      <div class="auth-switch">
+        Don't have an account yet?
+        <a href="/register.html" class="auth-link">Create an account &rarr;</a>
+      </div>
+
+      <p id="message"></p>
+    </section>
+  </main>
 
   <footer class="site-footer">
     <nav>
-      <a href="/privacy.html">Privacy</a> ·
-      <a href="/terms.html">Terms</a> ·
+      <a href="/privacy.html">Privacy Policy</a> ·
+      <a href="/terms.html">Terms of Service</a> ·
       <a href="/impressum.html">Impressum</a>
     </nav>
-    <p>Support: <a href="mailto:support.sellytics@gmail.com" data-support-trigger="true">support.sellytics@gmail.com</a></p>
-    <p class="trademark">The term 'Etsy' is a trademark of Etsy, Inc. This Application uses Etsy's API, but is not endorsed or certified by Etsy.</p>
+    <p>Support &amp; Account Deletion Help: <a href="mailto:support.sellytics@gmail.com" data-support-trigger="true">support.sellytics@gmail.com</a></p>
+    <p class="trademark">The term 'Etsy' is a trademark of Etsy, Inc. This application plans to use the Etsy API, but is not endorsed or certified by Etsy, Inc.</p>
   </footer>
 
   <script src="app.js"></script>

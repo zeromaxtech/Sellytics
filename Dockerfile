@@ -1,13 +1,23 @@
-FROM node:20-slim
+FROM node:20-alpine
 
 WORKDIR /app
 
-COPY package*.json ./
-RUN npm install --production
+ENV NODE_ENV=production
+ENV PORT=10000
 
+# Copy package manifests and install production dependencies
+COPY package*.json ./
+RUN npm ci --omit=dev
+
+# Copy application files
 COPY . .
 
-EXPOSE 8080
-ENV PORT=8080
+# Assign ownership to non-root 'node' user provided by node:20-alpine
+RUN chown -R node:node /app
+
+# Switch to non-root user for security
+USER node
+
+EXPOSE 10000
 
 CMD ["node", "server.js"]

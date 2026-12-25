@@ -471,7 +471,7 @@ async function enablePushNotifications() {
 
   const config = await getAppConfig();
   if (!config || !config.vapidPublicKey) {
-    alert('Push notifications are not configured on the server yet. Add VAPID keys in Netlify and redeploy.');
+    alert('Push notifications are not configured on the server yet. Add VAPID keys in your Render environment settings and redeploy.');
     return;
   }
 
@@ -702,6 +702,251 @@ if (tshirtContainer && scrollLeftBtn && scrollRightBtn) {
 
   scrollRightBtn.addEventListener('click', () => {
     tshirtContainer.scrollBy({ left: 260, behavior: 'smooth' });
+  });
+}
+
+// --- Printify Catalog Browser (Phase 3) ---
+const loadCatalogBtn = document.getElementById('loadCatalogBtn');
+const catalogSearchBtn = document.getElementById('catalogSearchBtn');
+const catalogSearchInput = document.getElementById('catalogSearchInput');
+const catalogStatus = document.getElementById('catalogStatus');
+const catalogBlueprintsGrid = document.getElementById('catalogBlueprintsGrid');
+const catalogProvidersBox = document.getElementById('catalogProvidersBox');
+const catalogSelectedBpTitle = document.getElementById('catalogSelectedBpTitle');
+const catalogProvidersStatus = document.getElementById('catalogProvidersStatus');
+const catalogProvidersRow = document.getElementById('catalogProvidersRow');
+const catalogVariantsBox = document.getElementById('catalogVariantsBox');
+const catalogVariantsTitle = document.getElementById('catalogVariantsTitle');
+const catalogVariantsStatus = document.getElementById('catalogVariantsStatus');
+const catalogColorsRow = document.getElementById('catalogColorsRow');
+const catalogSizesRow = document.getElementById('catalogSizesRow');
+const catalogVariantsList = document.getElementById('catalogVariantsList');
+
+let activeBlueprintId = null;
+let activeProviderId = null;
+let loadedVariantsData = null;
+let selectedColorFilter = null;
+
+function setCatalogMessage(el, text, isError = false) {
+  if (!el) return;
+  el.textContent = text;
+  el.style.color = isError ? 'var(--rose)' : 'var(--text-muted)';
+}
+
+async function fetchCatalogBlueprints(query = '') {
+  if (!catalogBlueprintsGrid) return;
+  setCatalogMessage(catalogStatus, 'Loading Printify blueprints...');
+  if (loadCatalogBtn) loadCatalogBtn.disabled = true;
+  if (catalogSearchBtn) catalogSearchBtn.disabled = true;
+  catalogProvidersBox.style.display = 'none';
+  catalogVariantsBox.style.display = 'none';
+
+  try {
+    const qs = query ? `?q=${encodeURIComponent(query)}&limit=40` : '?limit=40';
+    const res = await fetch(`/api/printify/blueprints${qs}`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setCatalogMessage(catalogStatus, data.message || 'Could not load Printify catalog.', true);
+      catalogBlueprintsGrid.style.display = 'none';
+      return;
+    }
+
+    const blueprints = data.blueprints || [];
+    if (blueprints.length === 0) {
+      setCatalogMessage(catalogStatus, 'No blueprints matched your search.');
+      catalogBlueprintsGrid.style.display = 'none';
+      return;
+    }
+
+    setCatalogMessage(
+      catalogStatus,
+      `Showing ${blueprints.length} of ${data.total} blueprints. Select one to view print providers.`
+    );
+    catalogBlueprintsGrid.style.display = 'grid';
+    catalogBlueprintsGrid.innerHTML = blueprints
+      .map((bp) => {
+        const imgHtml = bp.image
+          ? `<img class="catalog-bp-img" src="${escapeHtml(bp.image)}" alt="${escapeHtml(bp.title)}" loading="lazy">`
+          : '';
+        const meta = [bp.brand, bp.model].filter(Boolean).join(' • ');
+        return `
+          <button type="button" class="catalog-bp-card" data-blueprint-id="${escapeHtml(bp.id)}" data-blueprint-title="${escapeHtml(bp.title)}">
+            ${imgHtml}
+            <strong style="font-size: 0.85rem; color: var(--text-main);">${escapeHtml(bp.title)}</strong>
+            ${meta ? `<span style="font-size: 0.75rem; color: var(--text-muted);">${escapeHtml(meta)}</span>` : ''}
+          </button>
+        `;
+      })
+      .join('');
+  } catch (err) {
+    setCatalogMessage(catalogStatus, 'Network error while loading blueprints.', true);
+  } finally {
+    if (loadCatalogBtn) loadCatalogBtn.disabled = false;
+    if (catalogSearchBtn) catalogSearchBtn.disabled = false;
+  }
+}
+
+async function fetchBlueprintProviders(blueprintId, blueprintTitle) {
+  activeBlueprintId = blueprintId;
+  activeProviderId = null;
+  catalogProvidersBox.style.display = 'block';
+  catalogVariantsBox.style.display = 'none';
+  catalogSelectedBpTitle.textContent = `Print Providers for: ${blueprintTitle}`;
+  setCatalogMessage(catalogProvidersStatus, 'Loading print providers...');
+  catalogProvidersRow.innerHTML = '';
+
+  try {
+    const res = await fetch(`/api/printify/blueprints/${encodeURIComponent(blueprintId)}/providers`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setCatalogMessage(catalogProvidersStatus, data.message || 'Could not load print providers.', true);
+      return;
+    }
+
+    const providers = data.providers || [];
+    if (providers.length === 0) {
+      setCatalogMessage(catalogProvidersStatus, 'No print providers available for this blueprint.');
+      return;
+    }
+
+    setCatalogMessage(catalogProvidersStatus, `${providers.length} print provider(s) found. Select one to inspect colors & sizes.`);
+    catalogProvidersRow.innerHTML = providers
+      .map((p) => {
+        const loc = p.location && p.location.country ? ` (${p.location.country})` : '';
+        return `
+          <button type="button" class="catalog-pill-btn" data-provider-id="${escapeHtml(p.id)}" data-provider-title="${escapeHtml(p.title)}">
+            ${escapeHtml(p.title)}${escapeHtml(loc)}
+          </button>
+        `;
+      })
+      .join('');
+  } catch (err) {
+    setCatalogMessage(catalogProvidersStatus, 'Network error while loading print providers.', true);
+  }
+}
+
+function renderCatalogVariants() {
+  if (!loadedVariantsData) return;
+  const { colors, sizes, variants } = loadedVariantsData;
+
+  catalogColorsRow.innerHTML = [
+    `<button type="button" class="catalog-pill-btn ${selectedColorFilter === null ? 'active' : ''}" data-color-filter="">All Colors (${colors.length})</button>`,
+    ...colors.map((c) => {
+      const swatch = c.hex ? `<span class="catalog-swatch" style="background:${escapeHtml(c.hex)};"></span>` : '';
+      const active = selectedColorFilter === c.title ? 'active' : '';
+      return `<button type="button" class="catalog-pill-btn ${active}" data-color-filter="${escapeHtml(c.title)}">${swatch}${escapeHtml(c.title)}</button>`;
+    }),
+  ].join('');
+
+  catalogSizesRow.innerHTML = sizes.length
+    ? `<span style="font-size:0.78rem; color:var(--text-muted); align-self:center; font-weight:600;">Sizes: ${sizes.map((s) => escapeHtml(s.title)).join(', ')}</span>`
+    : '';
+
+  const filtered = selectedColorFilter
+    ? variants.filter((v) => v.color === selectedColorFilter)
+    : variants;
+
+  catalogVariantsList.innerHTML = filtered
+    .slice(0, 80)
+    .map((v) => {
+      const areas = (v.placeholders || [])
+        .map((ph) => `${escapeHtml(ph.position)} (${ph.width}×${ph.height}px)`)
+        .join(', ');
+      return `
+        <div class="catalog-variant-item">
+          <strong style="color:var(--text-main);">${escapeHtml(v.title)}</strong>
+          <div style="color:var(--text-muted); font-size:0.75rem; margin-top:3px;">Variant ID: ${escapeHtml(v.id)}</div>
+          ${areas ? `<div style="color:var(--text-muted); font-size:0.74rem; margin-top:3px;">Print areas: ${areas}</div>` : ''}
+        </div>
+      `;
+    })
+    .join('');
+}
+
+async function fetchProviderVariants(blueprintId, providerId, providerTitle) {
+  activeProviderId = providerId;
+  selectedColorFilter = null;
+  catalogVariantsBox.style.display = 'block';
+  catalogVariantsTitle.textContent = `Variants — ${providerTitle}`;
+  setCatalogMessage(catalogVariantsStatus, 'Loading colors, sizes, and print areas...');
+  catalogColorsRow.innerHTML = '';
+  catalogSizesRow.innerHTML = '';
+  catalogVariantsList.innerHTML = '';
+
+  try {
+    const res = await fetch(
+      `/api/printify/blueprints/${encodeURIComponent(blueprintId)}/providers/${encodeURIComponent(providerId)}/variants`,
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    const data = await res.json();
+    if (!res.ok) {
+      setCatalogMessage(catalogVariantsStatus, data.message || 'Could not load variants.', true);
+      return;
+    }
+
+    loadedVariantsData = data;
+    setCatalogMessage(
+      catalogVariantsStatus,
+      `${data.variants.length} variant(s) across ${data.colors.length} color(s) and ${data.sizes.length} size(s).`
+    );
+    renderCatalogVariants();
+  } catch (err) {
+    setCatalogMessage(catalogVariantsStatus, 'Network error while loading variants.', true);
+  }
+}
+
+if (loadCatalogBtn) {
+  loadCatalogBtn.addEventListener('click', () => {
+    fetchCatalogBlueprints(catalogSearchInput ? catalogSearchInput.value.trim() : '');
+  });
+}
+
+if (catalogSearchBtn) {
+  catalogSearchBtn.addEventListener('click', () => {
+    fetchCatalogBlueprints(catalogSearchInput ? catalogSearchInput.value.trim() : '');
+  });
+}
+
+if (catalogSearchInput) {
+  catalogSearchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      fetchCatalogBlueprints(catalogSearchInput.value.trim());
+    }
+  });
+}
+
+if (catalogBlueprintsGrid) {
+  catalogBlueprintsGrid.addEventListener('click', (e) => {
+    const btn = e.target.closest('.catalog-bp-card');
+    if (!btn) return;
+    catalogBlueprintsGrid.querySelectorAll('.catalog-bp-card').forEach((el) => el.classList.remove('active'));
+    btn.classList.add('active');
+    fetchBlueprintProviders(btn.dataset.blueprintId, btn.dataset.blueprintTitle);
+  });
+}
+
+if (catalogProvidersRow) {
+  catalogProvidersRow.addEventListener('click', (e) => {
+    const btn = e.target.closest('.catalog-pill-btn');
+    if (!btn || !activeBlueprintId) return;
+    catalogProvidersRow.querySelectorAll('.catalog-pill-btn').forEach((el) => el.classList.remove('active'));
+    btn.classList.add('active');
+    fetchProviderVariants(activeBlueprintId, btn.dataset.providerId, btn.dataset.providerTitle);
+  });
+}
+
+if (catalogColorsRow) {
+  catalogColorsRow.addEventListener('click', (e) => {
+    const btn = e.target.closest('.catalog-pill-btn');
+    if (!btn) return;
+    const val = btn.dataset.colorFilter;
+    selectedColorFilter = val ? val : null;
+    renderCatalogVariants();
   });
 }
 

@@ -1,0 +1,76 @@
+name: Weekly Digest Cron
+
+on:
+  schedule:
+    # Run every Monday at 08:00 UTC (09:00 CET / 10:00 CEST)
+    - cron: '0 8 * * 1'
+  workflow_dispatch:
+    # Allows manual trigger from GitHub Actions tab
+
+jobs:
+  trigger-digest:
+    name: Wake Instance and Trigger Digest
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Validate GitHub Secrets
+        run: |
+          if [ -z "${{ secrets.RENDER_URL }}" ]; then
+            echo "ERROR: GitHub secret RENDER_URL is not set."
+            exit 1
+          fi
+          if [ -z "${{ secrets.CRON_SECRET }}" ]; then
+            echo "ERROR: GitHub secret CRON_SECRET is not set."
+            exit 1
+          fi
+          echo "Secrets RENDER_URL and CRON_SECRET are present."
+
+      - name: Wake up Render instance (/health)
+        run: |
+          URL="${{ secrets.RENDER_URL }}"
+          # Trim trailing slash if provided
+          URL="${URL%/}"
+          echo "Pinging health endpoint at $URL/health..."
+
+          SUCCESS=false
+          for i in 1 2 3; do
+            echo "Attempt $i of 3: Checking $URL/health..."
+            HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 60 "$URL/health" || echo "000")
+            if [ "$HTTP_STATUS" -eq 200 ]; then
+              echo "Instance is awake and healthy (HTTP 200)."
+              SUCCESS=true
+              break
+            else
+              echo "Received HTTP $HTTP_STATUS. Waiting 25s for instance to wake up..."
+              sleep 25
+            fi
+          done
+
+          if [ "$SUCCESS" != "true" ]; then
+            echo "ERROR: Instance failed to respond with HTTP 200 after 3 attempts."
+            exit 1
+          fi
+
+      - name: Trigger Weekly Digest
+        run: |
+          URL="${{ secrets.RENDER_URL }}"
+          URL="${URL%/}"
+          echo "Triggering digest via POST $URL/api/cron/digest..."
+
+          RESPONSE=$(curl -s -w "\n%{http_code}" --max-time 120 \
+            -X POST "$URL/api/cron/digest" \
+            -H "Content-Type: application/json" \
+            -H "x-cron-secret: ${{ secrets.CRON_SECRET }}")
+
+          HTTP_STATUS=$(echo "$RESPONSE" | tail -n1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
+
+          echo "Response HTTP Status: $HTTP_STATUS"
+          echo "Response Body: $BODY"
+
+          if [ "$HTTP_STATUS" -ne 200 ]; then
+            echo "ERROR: Weekly digest trigger failed with HTTP $HTTP_STATUS."
+            exit 1
+          fi
+
+          echo "Weekly digest completed successfully."

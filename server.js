@@ -1,23 +1,123 @@
 require('dotenv').config();
 const path = require('path');
 const crypto = require('crypto');
-const nodemailer = require('nodemailer');
 const express = require('express');
+const cors = require('cors');
+const helmet = require('helmet');
+const { rateLimit } = require('express-rate-limit');
 const webpush = require('web-push');
 const { createClient } = require('@supabase/supabase-js');
 const { encrypt, decrypt } = require('./crypto');
 
-const transporter = nodemailer.createTransport({
-  host: process.env.SMTP_HOST,
-  port: process.env.SMTP_PORT,
-  auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD },
-});
+// ---------- Brevo HTTPS Transactional Email API ----------
+async function sendEmailBrevo({ to, subject, text, html, replyTo, senderName = 'Sellytics' }) {
+  const apiKey = process.env.BREVO_API_KEY;
+  const senderEmail = process.env.EMAIL_FROM;
+  if (!apiKey || !senderEmail) {
+    throw new Error('BREVO_API_KEY or EMAIL_FROM is not configured');
+  }
+
+  const toList = Array.isArray(to)
+    ? to.map(t => (typeof t === 'string' ? { email: t } : t))
+    : [{ email: to }];
+
+  const payload = {
+    sender: { name: senderName, email: senderEmail },
+    to: toList,
+    subject,
+    textContent: text,
+  };
+  if (html) payload.htmlContent = html;
+  if (replyTo) {
+    payload.replyTo = typeof replyTo === 'string' ? { email: replyTo } : replyTo;
+  }
+
+  const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      'accept': 'application/json',
+      'api-key': apiKey,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Brevo API error ${res.status}: ${errText}`);
+  }
+
+  return await res.json().catch(() => ({}));
+}
 
 const app = express();
-// Netlify terminates TLS in front of the function, so trust the
-// first proxy hop to get the real client IP for rate limiting.
+// Trust proxy (Render / Netlify / load balancers terminate TLS)
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
+
+// Security Headers (Helmet)
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "https://cdn.jsdelivr.net"],
+      styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+      fontSrc: ["'self'", "https://fonts.gstatic.com"],
+      imgSrc: ["'self'", "data:", "https:"],
+      connectSrc: ["'self'", "https://*.supabase.co", "wss://*.supabase.co"],
+      objectSrc: ["'none'"],
+      upgradeInsecureRequests: [],
+    },
+  },
+  crossOriginEmbedderPolicy: false,
+}));
+
+// CORS restriction
+const rawAllowedOrigins = process.env.ALLOWED_ORIGINS;
+const allowedOrigins = rawAllowedOrigins
+  ? rawAllowedOrigins.split(',').map(s => s.trim()).filter(Boolean)
+  : [];
+
+app.use(cors({
+  origin: (origin, callback) => {
+    // Allow non-browser requests (e.g. mobile apps, curl, server-to-server)
+    if (!origin) return callback(null, true);
+    if (allowedOrigins.length === 0 || allowedOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+    return callback(new Error(`Origin ${origin} not allowed by CORS`));
+  },
+  credentials: true,
+}));
+
+// General API rate limiter (100 requests / 15 minutes)
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 100,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { message: 'Too many requests, please try again later.' },
+});
+
+// Stricter limiter on auth and connection routes (10 requests / 15 minutes)
+const strictAuthLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { message: 'Too many login or connection attempts, please try again later.' },
+});
+
+app.use(
+  ['/api/', '/shop-stats', '/orders', '/send-digest', '/delete-account', '/daily-tips', '/push', '/webhooks/register', '/public-config'],
+  apiLimiter
+);
+app.use(['/login', '/register', '/connect-printify'], strictAuthLimiter);
+
+// Health check endpoint (Render zero-downtime & wake-up probing)
+app.get('/health', (req, res) => {
+  res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
+});
 
 // Keep the raw body so webhook signatures can be verified later.
 app.use(express.json({
@@ -861,7 +961,13 @@ app.post('/connect-printify', async (req, res) => {
   const { data: { user }, error: userError } = await userClient.auth.getUser(accessToken);
   if (userError || !user) return res.status(401).json({ message: 'Invalid session' });
 
-  const encryptedToken = encrypt(req.body.printifyToken);
+  const rawToken = req.body?.printifyToken;
+  if (typeof rawToken !== 'string' || rawToken.trim().length < 10) {
+    return res.status(400).json({ message: 'A valid Printify API token is required.' });
+  }
+  const printifyToken = rawToken.trim();
+
+  const encryptedToken = encrypt(printifyToken);
 
   const { error } = await userClient.from('store_connections').upsert({
     user_id: user.id,
@@ -874,7 +980,7 @@ app.post('/connect-printify', async (req, res) => {
   // Best effort: store the Printify shop id now so webhooks can be routed
   // immediately. A token without shop read scope still connects fine.
   try {
-    const shop = await getFirstShop(req.body.printifyToken);
+    const shop = await getFirstShop(printifyToken);
     await saveShopIdForConnection(userClient, user.id, shop);
   } catch (err) {
     logEvent('warn', 'Could not read Printify shops after connect', {
@@ -884,6 +990,307 @@ app.post('/connect-printify', async (req, res) => {
   }
 
   res.json({ message: 'Printify connected!' });
+});
+
+function categorizePrintifyError(err) {
+  if (err?.name === 'TimeoutError' || err?.name === 'AbortError') return 'timeout';
+  const status = err?.status;
+  if (status === 401) return 'unauthorized';
+  if (status === 403) return 'forbidden';
+  if (status === 404) return 'not_found';
+  if (status === 429) return 'rate_limited';
+  if (typeof status === 'number' && status >= 400) return 'api_error';
+  return 'network_error';
+}
+
+async function probePrintifyCapability(operation, path, token) {
+  try {
+    const data = await printifyRequest(path, token, { method: 'GET' });
+    return {
+      result: {
+        operation,
+        accessible: true,
+        httpStatus: 200,
+        errorCategory: null,
+      },
+      data,
+    };
+  } catch (err) {
+    return {
+      result: {
+        operation,
+        accessible: false,
+        httpStatus: typeof err?.status === 'number' ? err.status : null,
+        errorCategory: categorizePrintifyError(err),
+      },
+      data: null,
+    };
+  }
+}
+
+// Read-only Printify API capability probe for the authenticated seller's token.
+app.get('/api/printify/capabilities', async (req, res) => {
+  const auth = await getAuthContext(req, res);
+  if (!auth) return;
+
+  const { data: connection, error: connError } = await auth.userClient
+    .from('store_connections')
+    .select('encrypted_token, shop_id')
+    .eq('user_id', auth.user.id)
+    .eq('platform', 'printify')
+    .maybeSingle();
+
+  if (connError) {
+    return res.status(500).json({ message: 'Could not load store connection.' });
+  }
+
+  if (!connection || !connection.encrypted_token) {
+    return res.json({
+      connected: false,
+      note: 'No Printify store connected yet.',
+      capabilities: [],
+    });
+  }
+
+  let token;
+  try {
+    token = decrypt(connection.encrypted_token);
+  } catch (err) {
+    logEvent('error', 'Failed to decrypt Printify token during capability check', {
+      requestId: req.id,
+      userId: auth.user.id,
+    });
+    return res.status(500).json({ message: 'Could not decrypt stored Printify token.' });
+  }
+
+  const shopsProbe = await probePrintifyCapability('shops', '/shops.json', token);
+  const firstShop = Array.isArray(shopsProbe.data) && shopsProbe.data.length > 0
+    ? shopsProbe.data[0]
+    : null;
+  const shopId = firstShop?.id
+    ? String(firstShop.id)
+    : (connection.shop_id ? String(connection.shop_id) : null);
+
+  const [blueprintsProbe, providersProbe, uploadsProbe] = await Promise.all([
+    probePrintifyCapability('catalog_blueprints', '/catalog/blueprints.json', token),
+    probePrintifyCapability('print_providers', '/catalog/print_providers.json', token),
+    probePrintifyCapability('uploads', '/uploads.json?limit=1', token),
+  ]);
+
+  let productsResult;
+  let ordersResult;
+  if (shopId) {
+    const [productsProbe, ordersProbe] = await Promise.all([
+      probePrintifyCapability('products', `/shops/${encodeURIComponent(shopId)}/products.json?limit=1`, token),
+      probePrintifyCapability('orders', `/shops/${encodeURIComponent(shopId)}/orders.json?limit=1`, token),
+    ]);
+    productsResult = productsProbe.result;
+    ordersResult = ordersProbe.result;
+  } else {
+    productsResult = { operation: 'products', accessible: false, httpStatus: null, errorCategory: 'no_shop_id' };
+    ordersResult = { operation: 'orders', accessible: false, httpStatus: null, errorCategory: 'no_shop_id' };
+  }
+
+  return res.json({
+    connected: true,
+    shopId,
+    note: 'Results reflect live read-only GET endpoint responses and do not enumerate exact OAuth scope strings.',
+    capabilities: [
+      shopsProbe.result,
+      blueprintsProbe.result,
+      providersProbe.result,
+      uploadsProbe.result,
+      productsResult,
+      ordersResult,
+    ],
+  });
+});
+
+// Shared helper to load and decrypt the authenticated user's Printify token.
+async function getPrintifyTokenForUser(auth, res) {
+  const { data: connection, error } = await auth.userClient
+    .from('store_connections')
+    .select('encrypted_token')
+    .eq('user_id', auth.user.id)
+    .eq('platform', 'printify')
+    .maybeSingle();
+
+  if (error) {
+    res.status(500).json({ message: 'Could not load store connection.' });
+    return null;
+  }
+  if (!connection || !connection.encrypted_token) {
+    res.status(404).json({ message: 'Connect your Printify store first to browse the catalog.' });
+    return null;
+  }
+  try {
+    return decrypt(connection.encrypted_token);
+  } catch (err) {
+    logEvent('error', 'Failed to decrypt Printify token', { userId: auth.user.id });
+    res.status(500).json({ message: 'Could not decrypt stored Printify token.' });
+    return null;
+  }
+}
+
+function sendPrintifyCatalogError(res, err, fallbackMessage) {
+  const status = err?.status;
+  if (status === 401 || status === 403) {
+    return res.status(403).json({
+      message: 'Your Printify token does not have permission to read the catalog (requires catalog.read / print_providers.read).',
+    });
+  }
+  if (status === 404) {
+    return res.status(404).json({ message: 'Blueprint or print provider not found in Printify catalog.' });
+  }
+  if (status === 429) {
+    return res.status(429).json({ message: 'Printify rate limit reached. Please try again shortly.' });
+  }
+  return res.status(502).json({ message: fallbackMessage });
+}
+
+function isPositiveIntParam(val) {
+  return /^\d+$/.test(String(val || '')) && Number(val) > 0;
+}
+
+// 1. List Printify product blueprints (optional ?q= filter and ?limit=1..100)
+app.get('/api/printify/blueprints', async (req, res) => {
+  const auth = await getAuthContext(req, res);
+  if (!auth) return;
+
+  const token = await getPrintifyTokenForUser(auth, res);
+  if (!token) return;
+
+  try {
+    const raw = await printifyRequest('/catalog/blueprints.json', token, { method: 'GET' });
+    const list = Array.isArray(raw) ? raw : [];
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const limitRaw = Number(req.query.limit || 40);
+    const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 100) : 40;
+
+    const filtered = q
+      ? list.filter((bp) =>
+          String(bp.title || '').toLowerCase().includes(q) ||
+          String(bp.brand || '').toLowerCase().includes(q) ||
+          String(bp.model || '').toLowerCase().includes(q)
+        )
+      : list;
+
+    const blueprints = filtered.slice(0, limit).map((bp) => ({
+      id: bp.id,
+      title: bp.title,
+      brand: bp.brand || '',
+      model: bp.model || '',
+      description: bp.description || '',
+      image: Array.isArray(bp.images) && bp.images.length > 0 ? bp.images[0] : null,
+    }));
+
+    return res.json({
+      total: filtered.length,
+      returned: blueprints.length,
+      blueprints,
+    });
+  } catch (err) {
+    logEvent('warn', 'Printify blueprints fetch failed', { requestId: req.id, status: err?.status });
+    return sendPrintifyCatalogError(res, err, 'Could not load Printify blueprints right now.');
+  }
+});
+
+// 2. List print providers for a specific blueprint
+app.get('/api/printify/blueprints/:blueprintId/providers', async (req, res) => {
+  const { blueprintId } = req.params;
+  if (!isPositiveIntParam(blueprintId)) {
+    return res.status(400).json({ message: 'Invalid blueprint ID.' });
+  }
+
+  const auth = await getAuthContext(req, res);
+  if (!auth) return;
+
+  const token = await getPrintifyTokenForUser(auth, res);
+  if (!token) return;
+
+  try {
+    const raw = await printifyRequest(
+      `/catalog/blueprints/${encodeURIComponent(blueprintId)}/print_providers.json`,
+      token,
+      { method: 'GET' }
+    );
+    const providers = (Array.isArray(raw) ? raw : []).map((p) => ({
+      id: p.id,
+      title: p.title,
+      location: p.location || null,
+    }));
+
+    return res.json({
+      blueprintId: Number(blueprintId),
+      providers,
+    });
+  } catch (err) {
+    logEvent('warn', 'Printify providers fetch failed', { requestId: req.id, blueprintId, status: err?.status });
+    return sendPrintifyCatalogError(res, err, 'Could not load print providers right now.');
+  }
+});
+
+// 3. List variants (colors, sizes, and print area dimensions) for a blueprint + print provider
+app.get('/api/printify/blueprints/:blueprintId/providers/:providerId/variants', async (req, res) => {
+  const { blueprintId, providerId } = req.params;
+  if (!isPositiveIntParam(blueprintId) || !isPositiveIntParam(providerId)) {
+    return res.status(400).json({ message: 'Invalid blueprint ID or provider ID.' });
+  }
+
+  const auth = await getAuthContext(req, res);
+  if (!auth) return;
+
+  const token = await getPrintifyTokenForUser(auth, res);
+  if (!token) return;
+
+  try {
+    const raw = await printifyRequest(
+      `/catalog/blueprints/${encodeURIComponent(blueprintId)}/print_providers/${encodeURIComponent(providerId)}/variants.json`,
+      token,
+      { method: 'GET' }
+    );
+
+    const options = Array.isArray(raw?.options) ? raw.options : [];
+    const colorOption = options.find((o) => String(o.name || '').toLowerCase() === 'color');
+    const sizeOption = options.find((o) => String(o.name || '').toLowerCase() === 'size');
+
+    const variants = (Array.isArray(raw?.variants) ? raw.variants : []).map((v) => ({
+      id: v.id,
+      title: v.title,
+      color: v.options?.color || null,
+      size: v.options?.size || null,
+      placeholders: Array.isArray(v.placeholders) ? v.placeholders : [],
+    }));
+
+    const colors = colorOption && Array.isArray(colorOption.values)
+      ? colorOption.values.map((c) => ({
+          id: c.id,
+          title: c.title,
+          hex: Array.isArray(c.colors) && c.colors.length > 0 ? c.colors[0] : null,
+        }))
+      : [...new Set(variants.map((v) => v.color).filter(Boolean))].map((title) => ({ id: null, title, hex: null }));
+
+    const sizes = sizeOption && Array.isArray(sizeOption.values)
+      ? sizeOption.values.map((s) => ({ id: s.id, title: s.title }))
+      : [...new Set(variants.map((v) => v.size).filter(Boolean))].map((title) => ({ id: null, title }));
+
+    return res.json({
+      blueprintId: Number(blueprintId),
+      providerId: Number(providerId),
+      providerTitle: raw?.title || '',
+      colors,
+      sizes,
+      variants,
+    });
+  } catch (err) {
+    logEvent('warn', 'Printify variants fetch failed', {
+      requestId: req.id,
+      blueprintId,
+      providerId,
+      status: err?.status,
+    });
+    return sendPrintifyCatalogError(res, err, 'Could not load product variants right now.');
+  }
 });
 
 // Shared by /shop-stats and /send-digest: loads the user's Printify
@@ -966,14 +1373,14 @@ async function sendDigestEmail(userClient, user) {
   const shopData = await fetchShopData(userClient, user.id);
   if (!shopData) return { message: 'No store connected yet', emailed: false };
 
-  const senderEmail = process.env.SUPPORT_FROM_EMAIL || 'support.sellytics@gmail.com';
+  const senderEmail = process.env.EMAIL_FROM || 'support@sellytics.com';
 
-  await transporter.sendMail({
-    from: `"Sellytics" <${senderEmail}>`,
-    replyTo: senderEmail,
+  await sendEmailBrevo({
     to: user.email,
     subject: `Sellytics — ${shopData.shop.title}`,
     text: `Your shop "${shopData.shop.title}" has ${shopData.orderCount} recent orders.`,
+    senderName: 'Sellytics',
+    replyTo: senderEmail,
   });
 
   return { message: `Digest emailed to ${user.email}`, emailed: true };
@@ -1123,21 +1530,36 @@ async function runDigestsForAllUsers() {
   return { sent };
 }
 
-// ---------- For external schedulers (e.g. Cloud Scheduler, webhooks) ----------
-app.post('/run-digest', async (req, res) => {
+// ---------- For external schedulers (GitHub Actions, Cloud Scheduler, webhooks) ----------
+function verifyCronSecret(req, res, next) {
   const provided = req.headers['x-cron-secret'];
-  if (!process.env.CRON_SECRET || provided !== process.env.CRON_SECRET) {
-    return res.status(401).json({ message: 'Invalid cron secret' });
+  const expected = process.env.CRON_SECRET;
+  if (!expected || !provided) {
+    return res.status(401).json({ message: 'Invalid or missing cron secret' });
   }
 
-  const result = await runDigestsForAllUsers();
-  res.json({ message: `Digest run finished — ${result.sent} digest(s) sent` });
+  // Constant-time comparison using SHA-256 hashes to prevent timing attacks
+  const hashProvided = crypto.createHash('sha256').update(String(provided)).digest();
+  const hashExpected = crypto.createHash('sha256').update(String(expected)).digest();
+  if (!crypto.timingSafeEqual(hashProvided, hashExpected)) {
+    return res.status(401).json({ message: 'Invalid cron secret' });
+  }
+  next();
+}
+
+app.post(['/api/cron/digest', '/run-digest'], verifyCronSecret, async (req, res) => {
+  try {
+    const result = await runDigestsForAllUsers();
+    res.json({ message: `Digest run finished — ${result.sent} digest(s) sent` });
+  } catch (err) {
+    logEvent('error', 'Cron digest run failed', { error: err.message });
+    res.status(500).json({ message: 'Failed to run digests', error: err.message });
+  }
 });
 
 // ---------- Support Contact endpoint ----------
-// Accepts messages sent from the support modal/forms, displaying
-// 'support.sellytics@gmail.com' to users while securely delivering to
-// the destination mailbox without exposing it on the client.
+// Accepts messages sent from the support modal/forms, securely delivering
+// via Brevo transactional HTTPS API without exposing credentials on the client.
 app.post('/contact', contactRateLimiter, async (req, res) => {
   const { name, email, subject, message } = req.body || {};
 
@@ -1145,14 +1567,13 @@ app.post('/contact', contactRateLimiter, async (req, res) => {
     return res.status(400).json({ message: 'Email and message are required.' });
   }
 
-  const destination = process.env.SUPPORT_DESTINATION_EMAIL || process.env.SMTP_USER;
-  const displaySender = 'support.sellytics@gmail.com';
+  const destination = process.env.SUPPORT_DESTINATION_EMAIL || process.env.EMAIL_FROM;
+  const displaySender = process.env.EMAIL_FROM || 'support@sellytics.com';
 
   try {
-    await transporter.sendMail({
-      from: `"Sellytics Support" <${displaySender}>`,
-      replyTo: email,
+    await sendEmailBrevo({
       to: destination,
+      replyTo: email,
       subject: `[Sellytics Support] ${subject || 'New Support Message'} from ${name || email}`,
       text: `Support Message Received:
 -------------------------
@@ -1163,6 +1584,7 @@ Public Support Address: ${displaySender}
 Message:
 ${message}
 `,
+      senderName: 'Sellytics Support',
     });
 
     res.json({ message: 'Thank you! Your message has been sent to support.' });
@@ -1761,21 +2183,50 @@ app.use((err, req, res, next) => {
   });
 });
 
-// ---------- Local development vs Netlify serverless ----------
-// On Netlify the daily job (06:00 UTC) is a scheduled function
-// (netlify/functions/daily-digest.js, schedule in netlify.toml) —
-// node-cron is not used. Locally, trigger the same work with:
-//   curl -X POST localhost:3000/run-digest -H "x-cron-secret: $CRON_SECRET"
-if (require.main === module) {
-  const PORT = process.env.PORT || 3000;
-  app.listen(PORT, () => console.log(`Server running on http://localhost:${PORT}`));
+// ---------- Environment validation & Server Startup ----------
+function validateEnv() {
+  const missing = [];
+  if (!process.env.SUPABASE_URL) missing.push('SUPABASE_URL');
+  if (!process.env.SUPABASE_PUBLISHABLE_KEY && !process.env.SUPABASE_ANON_KEY) {
+    missing.push('SUPABASE_PUBLISHABLE_KEY (or SUPABASE_ANON_KEY)');
+  }
+  if (!process.env.SUPABASE_SECRET_KEY && !process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    missing.push('SUPABASE_SECRET_KEY (or SUPABASE_SERVICE_ROLE_KEY)');
+  }
+  if (!process.env.ENCRYPTION_KEY) {
+    missing.push('ENCRYPTION_KEY');
+  } else {
+    const encKey = process.env.ENCRYPTION_KEY.trim();
+    if (encKey.length !== 64 || !/^[0-9a-fA-F]{64}$/.test(encKey)) {
+      console.error('FATAL: ENCRYPTION_KEY must be a 64-character hex string (32 bytes).');
+      process.exit(1);
+    }
+  }
+  if (!process.env.BREVO_API_KEY) missing.push('BREVO_API_KEY');
+  if (!process.env.EMAIL_FROM) missing.push('EMAIL_FROM');
+  if (!process.env.CRON_SECRET) missing.push('CRON_SECRET');
 
-  // Backfill on startup if running locally
+  if (missing.length > 0) {
+    console.error(`FATAL: Missing required environment variable(s): ${missing.join(', ')}`);
+    console.error('Please configure all required variables in your .env or Render Dashboard.');
+    process.exit(1);
+  }
+}
+
+if (require.main === module) {
+  validateEnv();
+  const PORT = process.env.PORT || 3000;
+  const HOST = '0.0.0.0';
+  app.listen(PORT, HOST, () => console.log(`Server running on http://${HOST}:${PORT}`));
+
+  // Backfill daily tips on startup
   generateDailyTips().catch((err) => console.error('Startup tips error:', err.message));
 }
 
 module.exports = app;
 module.exports.app = app;
+module.exports.validateEnv = validateEnv;
+module.exports.sendEmailBrevo = sendEmailBrevo;
 module.exports.generateDailyTips = generateDailyTips;
 module.exports.runDigestsForAllUsers = runDigestsForAllUsers;
 module.exports.sendDigestEmail = sendDigestEmail;
