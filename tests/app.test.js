@@ -2,6 +2,7 @@ const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const crypto = require('node:crypto');
+const { spawnSync } = require('node:child_process');
 
 // Ensure deterministic test env vars are set before importing crypto/server
 // without touching the user's .env file on disk.
@@ -247,5 +248,126 @@ describe('HTTP Endpoints & Security Controls', () => {
     const sw = await res.text();
     assert.equal(sw.includes('neumorphic.css'), false);
     assert.equal(sw.includes('pin-placeholder'), false);
+  });
+});
+
+describe('Optional Brevo Startup & Email Handling', () => {
+  let server;
+  let baseUrl;
+
+  before(async () => {
+    await new Promise((resolve) => {
+      server = http.createServer(app);
+      server.listen(0, '127.0.0.1', () => {
+        const addr = server.address();
+        baseUrl = `http://127.0.0.1:${addr.port}`;
+        resolve();
+      });
+    });
+  });
+
+  after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  it('validateEnv allows startup without BREVO_API_KEY and EMAIL_FROM while keeping CRON_SECRET required', () => {
+    const baseEnv = {
+      ...process.env,
+      SUPABASE_URL: 'https://example.supabase.co',
+      SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test',
+      SUPABASE_SECRET_KEY: 'sb_secret_test',
+      ENCRYPTION_KEY: TEST_ENC_KEY,
+      CRON_SECRET: 'cron-test-secret',
+    };
+    delete baseEnv.BREVO_API_KEY;
+    delete baseEnv.EMAIL_FROM;
+
+    const okRun = spawnSync(
+      process.execPath,
+      ['-e', "const { validateEnv } = require('./server'); validateEnv(); console.log('OK');"],
+      { env: baseEnv, encoding: 'utf8' }
+    );
+    assert.equal(okRun.status, 0);
+    assert.match(okRun.stdout, /OK/);
+    assert.match(okRun.stderr, /WARN: Brevo email is not configured/);
+
+    const noCronEnv = { ...baseEnv };
+    delete noCronEnv.CRON_SECRET;
+    const failRun = spawnSync(
+      process.execPath,
+      ['-e', "const { validateEnv } = require('./server'); validateEnv();"],
+      { env: noCronEnv, encoding: 'utf8' }
+    );
+    assert.equal(failRun.status, 1);
+    assert.match(failRun.stderr, /CRON_SECRET/);
+  });
+
+  it('returns 503 cleanly on /contact and /api/cron/digest when Brevo is missing', async () => {
+    const prevKey = process.env.BREVO_API_KEY;
+    const prevFrom = process.env.EMAIL_FROM;
+    delete process.env.BREVO_API_KEY;
+    delete process.env.EMAIL_FROM;
+
+    try {
+      const contactRes = await fetch(`${baseUrl}/contact`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'seller@example.com', message: 'Hello' }),
+      });
+      assert.equal(contactRes.status, 503);
+      const contactBody = await contactRes.json();
+      assert.match(contactBody.message, /not configured/i);
+
+      const cronRes = await fetch(`${baseUrl}/api/cron/digest`, {
+        method: 'POST',
+        headers: { 'x-cron-secret': process.env.CRON_SECRET },
+      });
+      assert.equal(cronRes.status, 503);
+      const cronBody = await cronRes.json();
+      assert.match(cronBody.message, /not configured/i);
+    } finally {
+      if (prevKey !== undefined) process.env.BREVO_API_KEY = prevKey;
+      if (prevFrom !== undefined) process.env.EMAIL_FROM = prevFrom;
+    }
+  });
+
+  it('sendEmailBrevo sends expected payload when Brevo is configured', async () => {
+    const prevKey = process.env.BREVO_API_KEY;
+    const prevFrom = process.env.EMAIL_FROM;
+    const origFetch = global.fetch;
+
+    process.env.BREVO_API_KEY = 'xkeysib-test-key';
+    process.env.EMAIL_FROM = 'support.sellytics@gmail.com';
+
+    let capturedUrl = null;
+    let capturedOpts = null;
+    global.fetch = async (url, opts) => {
+      capturedUrl = url;
+      capturedOpts = opts;
+      return new Response(JSON.stringify({ messageId: 'msg-123' }), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    try {
+      const result = await app.sendEmailBrevo({
+        to: 'buyer@example.com',
+        subject: 'Sellytics Test',
+        text: 'Digest body',
+      });
+      assert.equal(result.messageId, 'msg-123');
+      assert.equal(capturedUrl, 'https://api.brevo.com/v3/smtp/email');
+      assert.equal(capturedOpts.headers['api-key'], 'xkeysib-test-key');
+      const sentBody = JSON.parse(capturedOpts.body);
+      assert.equal(sentBody.sender.email, 'support.sellytics@gmail.com');
+      assert.equal(sentBody.to[0].email, 'buyer@example.com');
+    } finally {
+      global.fetch = origFetch;
+      if (prevKey === undefined) delete process.env.BREVO_API_KEY;
+      else process.env.BREVO_API_KEY = prevKey;
+      if (prevFrom === undefined) delete process.env.EMAIL_FROM;
+      else process.env.EMAIL_FROM = prevFrom;
+    }
   });
 });

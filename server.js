@@ -10,12 +10,24 @@ const { createClient } = require('@supabase/supabase-js');
 const { encrypt, decrypt } = require('./crypto');
 
 // ---------- Brevo HTTPS Transactional Email API ----------
+function isBrevoConfigured() {
+  return Boolean(
+    process.env.BREVO_API_KEY &&
+    process.env.BREVO_API_KEY.trim() &&
+    process.env.EMAIL_FROM &&
+    process.env.EMAIL_FROM.trim()
+  );
+}
+
 async function sendEmailBrevo({ to, subject, text, html, replyTo, senderName = 'Sellytics' }) {
-  const apiKey = process.env.BREVO_API_KEY;
-  const senderEmail = process.env.EMAIL_FROM;
-  if (!apiKey || !senderEmail) {
-    throw new Error('BREVO_API_KEY or EMAIL_FROM is not configured');
+  if (!isBrevoConfigured()) {
+    const err = new Error('Email service is not configured (missing BREVO_API_KEY or EMAIL_FROM).');
+    err.code = 'EMAIL_NOT_CONFIGURED';
+    throw err;
   }
+
+  const apiKey = process.env.BREVO_API_KEY.trim();
+  const senderEmail = process.env.EMAIL_FROM.trim();
 
   const toList = Array.isArray(to)
     ? to.map(t => (typeof t === 'string' ? { email: t } : t))
@@ -1400,11 +1412,18 @@ app.post('/send-digest', async (req, res) => {
   const { data: { user } } = await userClient.auth.getUser(accessToken);
   if (!user) return res.status(401).json({ message: 'Invalid session' });
 
+  if (!isBrevoConfigured()) {
+    return res.status(503).json({
+      message: 'Email service is not configured yet. Set BREVO_API_KEY and EMAIL_FROM to send digests.',
+    });
+  }
+
   try {
     const result = await sendDigestEmail(userClient, user);
     res.json({ message: result.message });
   } catch (err) {
-    res.status(502).json({ message: err.message });
+    const status = err.code === 'EMAIL_NOT_CONFIGURED' ? 503 : 502;
+    res.status(status).json({ message: err.message });
   }
 });
 
@@ -1548,6 +1567,12 @@ function verifyCronSecret(req, res, next) {
 }
 
 app.post(['/api/cron/digest', '/run-digest'], verifyCronSecret, async (req, res) => {
+  if (!isBrevoConfigured()) {
+    return res.status(503).json({
+      message: 'Email service is not configured yet. Set BREVO_API_KEY and EMAIL_FROM to run digests.',
+    });
+  }
+
   try {
     const result = await runDigestsForAllUsers();
     res.json({ message: `Digest run finished — ${result.sent} digest(s) sent` });
@@ -1565,6 +1590,12 @@ app.post('/contact', contactRateLimiter, async (req, res) => {
 
   if (!email || !message) {
     return res.status(400).json({ message: 'Email and message are required.' });
+  }
+
+  if (!isBrevoConfigured()) {
+    return res.status(503).json({
+      message: 'Email support relay is not configured yet. Please email support.sellytics@gmail.com directly.',
+    });
   }
 
   const destination = process.env.SUPPORT_DESTINATION_EMAIL || process.env.EMAIL_FROM;
@@ -2202,14 +2233,16 @@ function validateEnv() {
       process.exit(1);
     }
   }
-  if (!process.env.BREVO_API_KEY) missing.push('BREVO_API_KEY');
-  if (!process.env.EMAIL_FROM) missing.push('EMAIL_FROM');
   if (!process.env.CRON_SECRET) missing.push('CRON_SECRET');
 
   if (missing.length > 0) {
     console.error(`FATAL: Missing required environment variable(s): ${missing.join(', ')}`);
     console.error('Please configure all required variables in your .env or Render Dashboard.');
     process.exit(1);
+  }
+
+  if (!isBrevoConfigured()) {
+    console.warn('WARN: Brevo email is not configured (BREVO_API_KEY or EMAIL_FROM missing). Server started, but email digests and /contact relay are disabled until configured.');
   }
 }
 
@@ -2226,6 +2259,7 @@ if (require.main === module) {
 module.exports = app;
 module.exports.app = app;
 module.exports.validateEnv = validateEnv;
+module.exports.isBrevoConfigured = isBrevoConfigured;
 module.exports.sendEmailBrevo = sendEmailBrevo;
 module.exports.generateDailyTips = generateDailyTips;
 module.exports.runDigestsForAllUsers = runDigestsForAllUsers;
