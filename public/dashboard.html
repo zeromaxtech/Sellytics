@@ -183,26 +183,6 @@
       border-color: #FDA4AF;
     }
 
-    .icon-btn {
-      width: 36px;
-      height: 36px;
-      border-radius: 10px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      cursor: pointer;
-      color: var(--text-muted);
-      transition: all 0.2s var(--ease-smooth);
-    }
-
-    .icon-btn:hover {
-      color: var(--brand-primary);
-      border-color: #CBD5E1;
-      background: var(--surface-subtle);
-    }
-
     /* INPUT FIELDS */
     .input-field {
       width: 100%;
@@ -300,11 +280,11 @@
     }
 
     /* ==========================================================================
-       METRICS ROW (4-Grid, Wrap 2x2)
+       METRICS ROW (2-Grid)
        ========================================================================== */
     .metrics-grid {
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      grid-template-columns: repeat(2, 1fr);
       gap: 18px;
       margin-bottom: 24px;
     }
@@ -394,28 +374,6 @@
       margin-top: 2px;
     }
 
-    .analytics-display-frame {
-      width: 100%;
-      height: 240px;
-      background: var(--surface-subtle);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 24px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      text-align: center;
-      color: var(--text-muted);
-    }
-
-    .analytics-display-frame svg {
-      width: 32px;
-      height: 32px;
-      color: var(--brand-primary);
-      margin-bottom: 8px;
-    }
-
     /* ORDERS FEED */
     .orders-stream-container {
       background: var(--surface-subtle);
@@ -437,92 +395,6 @@
 
     .order-card-tile:last-child {
       margin-bottom: 0;
-    }
-
-    /* ==========================================================================
-       PINTEREST POD TRENDS CAROUSEL
-       ========================================================================== */
-    .slider-viewport {
-      overflow-x: auto;
-      scroll-behavior: smooth;
-      padding: 6px 2px 14px;
-      scrollbar-width: none;
-    }
-
-    .slider-viewport::-webkit-scrollbar {
-      display: none;
-    }
-
-    .slider-track {
-      display: flex;
-      gap: 18px;
-      width: max-content;
-    }
-
-    .trend-card-item {
-      width: 215px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      box-shadow: var(--shadow-card);
-      padding: 14px;
-      text-decoration: none;
-      color: inherit;
-      display: flex;
-      flex-direction: column;
-      transition: all 0.25s var(--ease-smooth);
-    }
-
-    .trend-card-item:hover {
-      transform: translateY(-3px);
-      box-shadow: var(--shadow-card-hover);
-      border-color: #CBD5E1;
-    }
-
-    .trend-img-box {
-      width: 100%;
-      height: 155px;
-      border-radius: 10px;
-      overflow: hidden;
-      margin-bottom: 12px;
-      background: var(--surface-subtle);
-      border: 1px solid var(--border);
-    }
-
-    .trend-img-box img {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      transition: transform 0.3s var(--ease-smooth);
-    }
-
-    .trend-card-item:hover .trend-img-box img {
-      transform: scale(1.04);
-    }
-
-    .trend-info-meta h4 {
-      font-size: 0.95rem;
-      margin-bottom: 3px;
-    }
-
-    .trend-niche-sub {
-      font-size: 0.78rem;
-      color: var(--text-muted);
-      margin-bottom: 8px;
-    }
-
-    .trend-pill-row {
-      display: flex;
-      gap: 6px;
-    }
-
-    .micro-pill {
-      font-size: 0.7rem;
-      font-weight: 700;
-      padding: 2px 7px;
-      border-radius: 9999px;
-      background: var(--surface-subtle);
-      border: 1px solid var(--border);
     }
 
     /* ==========================================================================
@@ -788,190 +660,6 @@
       gap: 10px;
     }
 
-    /* ==========================================================================
-       SUPPORT MODAL DIALOG (Centered, Frosted Glass, Hidden by Default)
-       ========================================================================== */
-    .support-modal-backdrop,
-    #supportModalBackdrop {
-      position: fixed !important;
-      inset: 0 !important;
-      width: 100vw !important;
-      height: 100vh !important;
-      background: rgba(15, 23, 42, 0.65) !important;
-      backdrop-filter: blur(8px) !important;
-      -webkit-backdrop-filter: blur(8px) !important;
-      display: none !important;
-      align-items: center !important;
-      justify-content: center !important;
-      z-index: 999999 !important;
-      padding: 20px !important;
-      box-sizing: border-box !important;
-      opacity: 0;
-      transition: opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
-    }
-
-    .support-modal-backdrop.active,
-    #supportModalBackdrop.active {
-      display: flex !important;
-      opacity: 1 !important;
-    }
-
-    .support-modal {
-      background: #ffffff !important;
-      border: 1px solid var(--border) !important;
-      border-radius: 18px !important;
-      width: 100% !important;
-      max-width: 480px !important;
-      padding: 28px !important;
-      box-shadow: 0 25px 50px -12px rgba(15, 23, 42, 0.25) !important;
-      position: relative !important;
-      box-sizing: border-box !important;
-      transform: translateY(12px) scale(0.98);
-      transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
-    }
-
-    .support-modal-backdrop.active .support-modal,
-    #supportModalBackdrop.active .support-modal {
-      transform: translateY(0) scale(1) !important;
-    }
-
-    .support-modal-close {
-      position: absolute !important;
-      top: 18px !important;
-      right: 18px !important;
-      width: 32px !important;
-      height: 32px !important;
-      background: #f1f5f9 !important;
-      border: none !important;
-      font-size: 20px !important;
-      line-height: 1 !important;
-      color: #64748b !important;
-      cursor: pointer !important;
-      border-radius: 8px !important;
-      display: flex !important;
-      align-items: center !important;
-      justify-content: center !important;
-      transition: all 0.15s ease !important;
-    }
-
-    .support-modal-close:hover {
-      color: #0f172a !important;
-      background: #e2e8f0 !important;
-    }
-
-    .support-modal-header {
-      margin-bottom: 20px !important;
-    }
-
-    .support-modal-header h2 {
-      margin: 0 0 6px 0 !important;
-      font-size: 1.25rem !important;
-      font-weight: 800 !important;
-      color: #0f172a !important;
-      letter-spacing: -0.02em !important;
-    }
-
-    .support-modal-header p {
-      font-size: 0.85rem !important;
-      color: #64748b !important;
-      margin: 0 !important;
-      line-height: 1.5 !important;
-    }
-
-    .support-modal-badge {
-      display: inline-flex !important;
-      align-items: center !important;
-      gap: 6px !important;
-      font-size: 0.78rem !important;
-      font-weight: 700 !important;
-      color: #4f46e5 !important;
-      background: #eef2ff !important;
-      padding: 4px 10px !important;
-      border-radius: 6px !important;
-      margin-top: 8px !important;
-    }
-
-    .support-modal form {
-      display: flex !important;
-      flex-direction: column !important;
-      gap: 14px !important;
-    }
-
-    .support-form-group {
-      display: flex !important;
-      flex-direction: column !important;
-      gap: 6px !important;
-    }
-
-    .support-form-group label {
-      font-size: 0.8rem !important;
-      font-weight: 700 !important;
-      color: #334155 !important;
-    }
-
-    .support-form-group input,
-    .support-form-group textarea {
-      width: 100% !important;
-      box-sizing: border-box !important;
-      padding: 10px 14px !important;
-      border: 1px solid #cbd5e1 !important;
-      border-radius: 10px !important;
-      font-size: 0.9rem !important;
-      font-family: inherit !important;
-      color: #0f172a !important;
-      background: #f8fafc !important;
-      outline: none !important;
-      transition: all 0.15s ease !important;
-    }
-
-    .support-form-group input:focus,
-    .support-form-group textarea:focus {
-      background: #ffffff !important;
-      border-color: #4f46e5 !important;
-      box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12) !important;
-    }
-
-    .support-form-group textarea {
-      min-height: 95px !important;
-      resize: vertical !important;
-    }
-
-    .support-submit-btn {
-      margin-top: 6px !important;
-      padding: 12px 18px !important;
-      background: #4f46e5 !important;
-      color: #ffffff !important;
-      border: none !important;
-      border-radius: 10px !important;
-      font-size: 0.92rem !important;
-      font-weight: 700 !important;
-      cursor: pointer !important;
-      transition: background 0.15s ease !important;
-      display: flex !important;
-      align-items: center !important;
-      justify-content: center !important;
-    }
-
-    .support-submit-btn:hover {
-      background: #4338ca !important;
-    }
-
-    .support-submit-btn:disabled {
-      opacity: 0.65 !important;
-      cursor: not-allowed !important;
-    }
-
-    .support-modal-status {
-      font-size: 0.85rem !important;
-      margin: 4px 0 0 0 !important;
-      text-align: center !important;
-      font-weight: 700 !important;
-      min-height: 1.2em !important;
-    }
-
-    .support-modal-status.success { color: #10b981 !important; }
-    .support-modal-status.error { color: #ef4444 !important; }
-
     /* FOOTER */
     .page-footer {
       border-top: 1px solid var(--border);
@@ -1064,9 +752,9 @@
       </div>
     </header>
 
-    <!-- Top Metrics Row (4-Grid -> 2x2 on Smaller Screens) -->
+    <!-- Top Metrics Row (2-Grid) -->
     <section class="metrics-grid">
-      <!-- Metric 1: Recent Orders -->
+      <!-- Metric 1: Total Orders -->
       <div class="metric-card">
         <div class="metric-top-row">
           <div class="metric-icon-wrap">
@@ -1078,7 +766,7 @@
         </div>
         <div>
           <div class="metric-val" id="orderCount">0</div>
-          <div class="metric-label">Printify Recent Orders</div>
+          <div class="metric-label">Printify Orders</div>
         </div>
       </div>
 
@@ -1097,69 +785,18 @@
           <div class="metric-label">Connected Store(s)</div>
         </div>
       </div>
-
-      <!-- Metric 3: Realtime Tunnel -->
-      <div class="metric-card">
-        <div class="metric-top-row">
-          <div class="metric-icon-wrap">
-            <svg fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
-            </svg>
-          </div>
-          <span class="badge-pill badge-emerald" id="realtimeBadge">Online</span>
-        </div>
-        <div>
-          <div class="metric-val" style="font-size: 1.45rem;">Realtime</div>
-          <div class="metric-label">Order Webhook Tunnel</div>
-        </div>
-      </div>
-
-      <!-- Metric 4: Daily Digest Schedule -->
-      <div class="metric-card">
-        <div class="metric-top-row">
-          <div class="metric-icon-wrap">
-            <svg fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
-            </svg>
-          </div>
-          <span class="badge-pill badge-indigo">08:00 UTC</span>
-        </div>
-        <div>
-          <div class="metric-val" style="font-size: 1.45rem;">Daily 8 AM</div>
-          <div class="metric-label">Automated Shop Digest</div>
-        </div>
-      </div>
     </section>
 
-    <!-- Central Analytics & Store Activity Card -->
-    <section class="card" id="analytics">
+    <!-- Email Digest Card -->
+    <section class="card" id="digestCard">
       <div class="section-header-row">
         <div>
-          <h2>Store Activity &amp; Orders Velocity</h2>
-          <p>Real-time order synchronization with Printify merchant API</p>
+          <h2>Weekly Store Digest</h2>
+          <p>Email yourself an on-demand snapshot of your connected shop.</p>
         </div>
         <div style="display: flex; gap: 8px;">
           <button class="btn btn-primary" id="sendDigestBtn">Email Me Digest Now</button>
-          <button class="btn" id="addStoreBtn">+ Connect Store</button>
         </div>
-      </div>
-
-      <div class="analytics-display-frame">
-        <svg fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/>
-        </svg>
-        <strong id="chartOrdersSummaryText" style="font-size: 1.05rem; color: var(--text-main);">Awaiting store connection...</strong>
-        <p id="chartSubText" style="font-size: 0.85rem; color: var(--text-muted); margin-top: 4px;">Connect your Printify store to render live order trends and track production.</p>
-      </div>
-
-      <!-- Add Store Form (Toggled) -->
-      <div id="addStoreForm" style="display:none; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border);">
-        <label class="field-tag">New Printify API Token</label>
-        <div style="display: flex; gap: 10px; margin-top: 6px;">
-          <input type="text" id="newStoreApiKey" class="input-field" placeholder="Paste your Printify token here">
-          <button id="connectNewStoreBtn" class="btn btn-primary" style="flex-shrink: 0;">Connect</button>
-        </div>
-        <p id="addStoreStatus" style="font-size: 0.85rem; margin-top: 8px; color: var(--brand-primary); font-weight: 600;"></p>
       </div>
     </section>
 
@@ -1240,96 +877,6 @@
         <div id="catalogColorsRow" class="catalog-pills-wrap"></div>
         <div id="catalogSizesRow" class="catalog-pills-wrap"></div>
         <div id="catalogVariantsList" class="catalog-variants-list"></div>
-      </div>
-    </section>
-
-    <!-- Trending POD Mockup Ideas Carousel -->
-    <section class="card">
-      <div class="section-header-row">
-        <div>
-          <h2>🔥 Trending T-Shirt Designs &amp; POD Ideas</h2>
-          <p id="showcaseNote">Bestselling aesthetic concepts and mockup ideas for your merchandise catalog.</p>
-        </div>
-        <div style="display: flex; gap: 6px;">
-          <button id="tshirtScrollLeft" class="icon-btn" aria-label="Scroll left">&larr;</button>
-          <button id="tshirtScrollRight" class="icon-btn" aria-label="Scroll right">&rarr;</button>
-        </div>
-      </div>
-
-      <div class="slider-viewport" id="tshirtScrollContainer">
-        <div class="slider-track" id="tshirtTrack">
-
-          <a class="trend-card-item" href="https://www.pinterest.com/pin/4604789963363929728/" target="_blank" rel="noopener noreferrer">
-            <div class="trend-img-box">
-              <img src="/img/pin-1.jpg" onerror="this.onerror=null;this.src='https://i.pinimg.com/736x/6a/a8/19/6aa819396a09a65ffed5b2f2505f3cc3.jpg';" alt="Blondies London Skull" loading="lazy">
-            </div>
-            <div class="trend-info-meta">
-              <h4>Blondies London Skull</h4>
-              <p class="trend-niche-sub">Streetwear &amp; Vintage</p>
-              <div class="trend-pill-row">
-                <span class="micro-pill" style="color: #6366F1;">55% Margin</span>
-                <span class="micro-pill" style="color: #10B981;">High Demand</span>
-              </div>
-            </div>
-          </a>
-
-          <a class="trend-card-item" href="https://www.pinterest.com/pin/675610381650524429/" target="_blank" rel="noopener noreferrer">
-            <div class="trend-img-box">
-              <img src="/img/pin-2.jpg" onerror="this.onerror=null;this.src='https://i.pinimg.com/736x/7c/fb/9f/7cfb9f0f17692cdb7e9f85d0e85f9fc1.jpg';" alt="Urban Vector" loading="lazy">
-            </div>
-            <div class="trend-info-meta">
-              <h4>Urban Vector Art</h4>
-              <p class="trend-niche-sub">Anime &amp; Cyber Street</p>
-              <div class="trend-pill-row">
-                <span class="micro-pill" style="color: #0284C7;">52% Margin</span>
-                <span class="micro-pill" style="color: #EA580C;">Viral Hit</span>
-              </div>
-            </div>
-          </a>
-
-          <a class="trend-card-item" href="http://pinterest.com/pin/584271751692840579/" target="_blank" rel="noopener noreferrer">
-            <div class="trend-img-box">
-              <img src="/img/pin-3.jpg" onerror="this.onerror=null;this.src='https://i.pinimg.com/736x/f8/f5/e2/f8f5e22089a0e26200941ca258436b9c.jpg';" alt="Dark Vintage Graphic" loading="lazy">
-            </div>
-            <div class="trend-info-meta">
-              <h4>Dark Vintage Graphic</h4>
-              <p class="trend-niche-sub">Y2K &amp; Grunge</p>
-              <div class="trend-pill-row">
-                <span class="micro-pill" style="color: #6366F1;">50% Margin</span>
-                <span class="micro-pill" style="color: #10B981;">Bestseller</span>
-              </div>
-            </div>
-          </a>
-
-          <a class="trend-card-item" href="https://www.pinterest.com/pin/503558802107444760/" target="_blank" rel="noopener noreferrer">
-            <div class="trend-img-box">
-              <img src="/img/pin-4.jpg" onerror="this.onerror=null;this.src='https://i.pinimg.com/736x/1c/61/10/1c611087706f0f0c562e89bd64d59ec2.jpg';" alt="Glowing Filter Ghosts" loading="lazy">
-            </div>
-            <div class="trend-info-meta">
-              <h4>Glowing Ghosts</h4>
-              <p class="trend-niche-sub">Halloween &amp; Cute Horror</p>
-              <div class="trend-pill-row">
-                <span class="micro-pill" style="color: #EA580C;">58% Margin</span>
-                <span class="micro-pill" style="color: #0284C7;">Seasonal</span>
-              </div>
-            </div>
-          </a>
-
-          <a class="trend-card-item" href="https://www.pinterest.com/pin/153333562309965707/" target="_blank" rel="noopener noreferrer">
-            <div class="trend-img-box">
-              <img src="/img/pin-5.jpg" onerror="this.onerror=null;this.src='https://i.pinimg.com/736x/bb/9f/46/bb9f46778eb5dd32ac3d8bd2f6319bdc.jpg';" alt="Spooky Pastel Collage" loading="lazy">
-            </div>
-            <div class="trend-info-meta">
-              <h4>Spooky Pastel Collage</h4>
-              <p class="trend-niche-sub">Autumn Aesthetic</p>
-              <div class="trend-pill-row">
-                <span class="micro-pill" style="color: #10B981;">54% Margin</span>
-                <span class="micro-pill" style="color: #6366F1;">Repeat Hit</span>
-              </div>
-            </div>
-          </a>
-
-        </div>
       </div>
     </section>
 
@@ -1489,44 +1036,9 @@
         <a href="/impressum.html">Impressum</a>
         <a href="mailto:support.sellytics@gmail.com">support.sellytics@gmail.com</a>
       </nav>
-      <p>The term 'Etsy' is a trademark of Etsy, Inc. This application uses Etsy &amp; Printify APIs, but is not endorsed or certified by Etsy.</p>
+      <p>Sellytics is an independent tool and is not affiliated with, endorsed by, or certified by Printify.</p>
     </footer>
 
-  </div>
-
-  <!-- Support & Feedback Modal (Clean Centered Dialog, Hidden by Default) -->
-  <div class="support-modal-backdrop" id="supportModalBackdrop" style="display: none !important;" role="dialog" aria-modal="true" aria-labelledby="supportModalTitle">
-    <div class="support-modal">
-      <button type="button" class="support-modal-close" id="supportModalCloseBtn" aria-label="Close modal">&times;</button>
-      <div class="support-modal-header">
-        <h2 id="supportModalTitle">Contact Merchant Support</h2>
-        <p>Direct assistance with your Printify store sync, digest alerts, or account.</p>
-        <div class="support-modal-badge">
-          <span style="display:inline-block; width:6px; height:6px; background:#4f46e5; border-radius:50%;"></span>
-          support.sellytics@gmail.com &bull; Replies within 24h
-        </div>
-      </div>
-      <form id="supportModalForm">
-        <div class="support-form-group">
-          <label for="supportName">Your Name</label>
-          <input type="text" id="supportName" placeholder="Alex Seller" required>
-        </div>
-        <div class="support-form-group">
-          <label for="supportEmail">Your Email</label>
-          <input type="email" id="supportEmail" placeholder="you@example.com" required>
-        </div>
-        <div class="support-form-group">
-          <label for="supportSubject">Subject</label>
-          <input type="text" id="supportSubject" placeholder="Help with my Printify store connection" required>
-        </div>
-        <div class="support-form-group">
-          <label for="supportMessage">Message</label>
-          <textarea id="supportMessage" placeholder="How can our support team assist you today?" required></textarea>
-        </div>
-        <button type="submit" id="supportSubmitBtn" class="support-submit-btn">Send Support Message</button>
-        <p class="support-modal-status" id="supportModalStatus"></p>
-      </form>
-    </div>
   </div>
 
   <!-- iOS Install Hint -->
@@ -1540,8 +1052,8 @@
 
   <!-- Scripts with Cache Busting -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="dashboard.js?v=5"></script>
-  <script src="support.js?v=5"></script>
-  <script src="pwa.js?v=5"></script>
+  <script src="dashboard.js?v=6"></script>
+  <script src="support.js?v=6"></script>
+  <script src="pwa.js?v=6"></script>
 </body>
 </html>

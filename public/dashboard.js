@@ -1,14 +1,120 @@
-// Protect this page: if no login token exists, send them back to login
-const accessToken = localStorage.getItem('access_token');
-if (!accessToken) {
+// --- Session & token refresh ---
+// Supabase access tokens expire after about an hour. Keep the refresh token
+// so the dashboard can silently renew the session instead of dying mid-use.
+let accessToken = localStorage.getItem('access_token');
+let refreshToken = localStorage.getItem('refresh_token');
+let refreshInFlight = null;
+let realtimeClient = null;
+
+if (!accessToken && !refreshToken) {
   window.location.href = '/index.html';
+}
+
+function decodeJwtPayload(token) {
+  try {
+    const tokenParts = String(token || '').split('.');
+    if (tokenParts.length < 2) return null;
+    return JSON.parse(atob(tokenParts[1].replace(/-/g, '+').replace(/_/g, '/')));
+  } catch (err) {
+    return null;
+  }
+}
+
+function isTokenExpiringSoon(token, skewSeconds = 60) {
+  const payload = decodeJwtPayload(token);
+  return Boolean(
+    payload &&
+    Number.isFinite(payload.exp) &&
+    payload.exp * 1000 <= Date.now() + skewSeconds * 1000
+  );
+}
+
+function redirectToLogin() {
+  localStorage.removeItem('access_token');
+  localStorage.removeItem('refresh_token');
+  sessionStorage.clear();
+  window.location.href = '/index.html';
+}
+
+async function refreshAccessToken() {
+  if (!refreshToken) {
+    const err = new Error('Session expired. Please log in again.');
+    err.sessionExpired = true;
+    throw err;
+  }
+
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      const res = await fetch('/auth/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.session || !data.session.access_token) {
+        const err = new Error(data.message || 'Session expired. Please log in again.');
+        err.sessionExpired = res.status === 400 || res.status === 401;
+        throw err;
+      }
+
+      accessToken = data.session.access_token;
+      refreshToken = data.session.refresh_token || refreshToken;
+      localStorage.setItem('access_token', accessToken);
+      localStorage.setItem('refresh_token', refreshToken);
+
+      // Keep Supabase Realtime authenticated with the renewed token.
+      if (realtimeClient && realtimeClient.realtime && realtimeClient.realtime.setAuth) {
+        Promise.resolve(realtimeClient.realtime.setAuth(accessToken)).catch(() => {});
+      }
+      return accessToken;
+    })().finally(() => {
+      refreshInFlight = null;
+    });
+  }
+
+  return refreshInFlight;
+}
+
+function withAuth(init = {}) {
+  const headers = new Headers(init.headers || {});
+  headers.set('Authorization', `Bearer ${accessToken}`);
+  return { ...init, headers };
+}
+
+async function authFetch(input, init = {}) {
+  if (!accessToken || (refreshToken && isTokenExpiringSoon(accessToken))) {
+    try {
+      await refreshAccessToken();
+    } catch (err) {
+      if (err.sessionExpired) redirectToLogin();
+      throw err;
+    }
+  }
+
+  let res = await fetch(input, withAuth(init));
+
+  if (res.status === 401) {
+    if (!refreshToken) {
+      redirectToLogin();
+      return res;
+    }
+    try {
+      await refreshAccessToken();
+    } catch (err) {
+      if (err.sessionExpired) redirectToLogin();
+      throw err;
+    }
+    res = await fetch(input, withAuth(init));
+    if (res.status === 401) redirectToLogin();
+  }
+
+  return res;
 }
 
 // Populate user profile info from JWT
 try {
-  const tokenParts = accessToken.split('.');
-  if (tokenParts.length >= 2) {
-    const payload = JSON.parse(atob(tokenParts[1].replace(/-/g, '+').replace(/_/g, '/')));
+  const payload = accessToken ? decodeJwtPayload(accessToken) : null;
+  if (payload) {
     const email = payload.email || 'seller@sellytics.com';
     const initial = email.charAt(0).toUpperCase();
     const name = email.split('@')[0];
@@ -49,11 +155,10 @@ document.getElementById('connectPrintifyBtn').addEventListener('click', () => {
 document.getElementById('savePrintifyBtn').addEventListener('click', async () => {
   const token = document.getElementById('printifyToken').value;
 
-  const res = await fetch('/connect-printify', {
+  const res = await authFetch('/connect-printify', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'Authorization': `Bearer ${accessToken}`,
     },
     body: JSON.stringify({ printifyToken: token }),
   });
@@ -66,9 +171,7 @@ document.getElementById('savePrintifyBtn').addEventListener('click', async () =>
 
 async function loadShopStats() {
   try {
-    const res = await fetch('/shop-stats', {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
+    const res = await authFetch('/shop-stats');
     const data = await res.json();
 
     if (data.connected && data.shopTitle) {
@@ -97,15 +200,6 @@ function renderStore(data) {
 
   const metricStoreStatus = document.getElementById('metricStoreStatus');
   if (metricStoreStatus) metricStoreStatus.textContent = 'Connected';
-
-  const chartSummary = document.getElementById('chartOrdersSummaryText');
-  if (chartSummary) {
-    chartSummary.textContent = `${data.recentOrderCount || 0} Recent Orders from "${data.shopTitle}"`;
-  }
-  const chartSub = document.getElementById('chartSubText');
-  if (chartSub) {
-    chartSub.textContent = 'Store is connected and synced with Printify API.';
-  }
 
   const errorEl = document.getElementById('storeError');
   if (data.error) {
@@ -249,9 +343,7 @@ function upsertOrder(order) {
 
 async function loadOrders() {
   try {
-    const res = await fetch('/orders', {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
+    const res = await authFetch('/orders');
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.message || 'Could not load orders');
 
@@ -299,6 +391,7 @@ async function setupOrdersRealtime() {
   }
 
   const client = window.supabase.createClient(config.supabaseUrl, config.supabaseAnonKey);
+  realtimeClient = client;
 
   try {
     if (client.realtime && client.realtime.setAuth) {
@@ -355,9 +448,8 @@ async function cancelOrder(orderId, orderLabel, button) {
   button.textContent = 'Canceling…';
 
   try {
-    const res = await fetch(`/orders/${encodeURIComponent(orderId)}/cancel`, {
+    const res = await authFetch(`/orders/${encodeURIComponent(orderId)}/cancel`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${accessToken}` },
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.message || 'Could not cancel this order');
@@ -497,11 +589,10 @@ async function enablePushNotifications() {
       });
     }
 
-    const res = await fetch('/push/subscribe', {
+    const res = await authFetch('/push/subscribe', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${accessToken}`,
       },
       body: JSON.stringify({ subscription: subscription.toJSON() }),
     });
@@ -523,9 +614,8 @@ document.getElementById('registerWebhooksBtn')?.addEventListener('click', async 
   setLiveStatus('Registering Printify webhooks…');
 
   try {
-    const res = await fetch('/webhooks/register', {
+    const res = await authFetch('/webhooks/register', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${accessToken}` },
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.message || 'Could not register webhooks');
@@ -550,35 +640,11 @@ refreshPushButton();
 initLiveOrders();
 
 document.getElementById('sendDigestBtn').addEventListener('click', async () => {
-  const res = await fetch('/send-digest', {
+  const res = await authFetch('/send-digest', {
     method: 'POST',
-    headers: { Authorization: `Bearer ${accessToken}` },
   });
   const data = await res.json();
   alert(data.message);
-});
-
-// --- Add another store ---
-document.getElementById('addStoreBtn').addEventListener('click', () => {
-  const form = document.getElementById('addStoreForm');
-  form.style.display = form.style.display === 'none' ? 'block' : 'none';
-});
-
-document.getElementById('connectNewStoreBtn').addEventListener('click', async () => {
-  const token = document.getElementById('newStoreApiKey').value;
-
-  const res = await fetch('/connect-printify', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${accessToken}`,
-    },
-    body: JSON.stringify({ printifyToken: token }),
-  });
-  const data = await res.json();
-  document.getElementById('addStoreStatus').textContent = data.message;
-
-  if (res.ok) loadShopStats();
 });
 
 // --- Daily tips ---
@@ -590,13 +656,10 @@ function escapeHtml(text) {
   return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
-// Tips come from the server's once-per-day cache; the hardcoded
-// evergreen content stays as the fallback when the cache is empty.
+// Tips are built into the server; no external AI service is called.
 async function loadDailyTips() {
   try {
-    const res = await fetch('/daily-tips', {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
+    const res = await authFetch('/daily-tips');
     const data = await res.json();
 
     const insightGrid = document.getElementById('insightGrid');
@@ -606,27 +669,14 @@ async function loadDailyTips() {
           `<div class="insight-card"><span class="tip-num">${i + 1}</span>` +
           `<p>${escapeHtml(tip)}</p></div>`,
       ).join('');
-
-      const insightsNote = document.getElementById('insightsNote');
-      if (insightsNote) {
-        insightsNote.textContent =
-          `Fresh picks for ${data.date} — regenerated every morning at 8am.`;
-      }
     }
 
     if (data.social) {
       renderTipList('youtubeTips', data.social.youtube);
       renderTipList('instagramTips', data.social.instagram);
-
-      const reachNote = document.getElementById('reachNote');
-      if (reachNote) {
-        reachNote.textContent = data.fallback
-          ? 'Fresh AI tips are unavailable right now — showing evergreen tips.'
-          : `Fresh reach ideas for ${data.date} — regenerated every morning at 8am.`;
-      }
     }
   } catch (err) {
-    // Keep the evergreen fallback content
+    // Keep the built-in fallback content
   }
 }
 
@@ -642,6 +692,7 @@ loadDailyTips();
 // --- Log out ---
 function logoutUser() {
   localStorage.removeItem('access_token');
+  localStorage.removeItem('refresh_token');
   sessionStorage.clear();
   window.location.href = '/index.html';
 }
@@ -656,14 +707,14 @@ if (accountLogoutBtn) accountLogoutBtn.addEventListener('click', logoutUser);
 document.getElementById('deleteAccountBtn').addEventListener('click', async () => {
   if (!confirm('Delete your account and all stored data? This cannot be undone.')) return;
 
-  const res = await fetch('/delete-account', {
+  const res = await authFetch('/delete-account', {
     method: 'POST',
-    headers: { Authorization: `Bearer ${accessToken}` },
   });
   const data = await res.json();
 
   if (res.ok) {
     localStorage.removeItem('access_token');
+    localStorage.removeItem('refresh_token');
     window.location.href = '/index.html';
   } else {
     alert(data.message || 'Account deletion failed');
@@ -687,21 +738,6 @@ if (iosInstallDismiss) {
   iosInstallDismiss.addEventListener('click', () => {
     localStorage.setItem('ios-install-hint-dismissed', '1');
     iosInstallHint.style.display = 'none';
-  });
-}
-
-// --- Horizontal T-Shirt Showcase Scroll Controls ---
-const tshirtContainer = document.getElementById('tshirtScrollContainer');
-const scrollLeftBtn = document.getElementById('tshirtScrollLeft');
-const scrollRightBtn = document.getElementById('tshirtScrollRight');
-
-if (tshirtContainer && scrollLeftBtn && scrollRightBtn) {
-  scrollLeftBtn.addEventListener('click', () => {
-    tshirtContainer.scrollBy({ left: -260, behavior: 'smooth' });
-  });
-
-  scrollRightBtn.addEventListener('click', () => {
-    tshirtContainer.scrollBy({ left: 260, behavior: 'smooth' });
   });
 }
 
@@ -743,9 +779,7 @@ async function fetchCatalogBlueprints(query = '') {
 
   try {
     const qs = query ? `?q=${encodeURIComponent(query)}&limit=40` : '?limit=40';
-    const res = await fetch(`/api/printify/blueprints${qs}`, {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
+    const res = await authFetch(`/api/printify/blueprints${qs}`);
     const data = await res.json();
     if (!res.ok) {
       setCatalogMessage(catalogStatus, data.message || 'Could not load Printify catalog.', true);
@@ -798,9 +832,7 @@ async function fetchBlueprintProviders(blueprintId, blueprintTitle) {
   catalogProvidersRow.innerHTML = '';
 
   try {
-    const res = await fetch(`/api/printify/blueprints/${encodeURIComponent(blueprintId)}/providers`, {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
+    const res = await authFetch(`/api/printify/blueprints/${encodeURIComponent(blueprintId)}/providers`);
     const data = await res.json();
     if (!res.ok) {
       setCatalogMessage(catalogProvidersStatus, data.message || 'Could not load print providers.', true);
@@ -878,9 +910,8 @@ async function fetchProviderVariants(blueprintId, providerId, providerTitle) {
   catalogVariantsList.innerHTML = '';
 
   try {
-    const res = await fetch(
-      `/api/printify/blueprints/${encodeURIComponent(blueprintId)}/providers/${encodeURIComponent(providerId)}/variants`,
-      { headers: { Authorization: `Bearer ${accessToken}` } }
+    const res = await authFetch(
+      `/api/printify/blueprints/${encodeURIComponent(blueprintId)}/providers/${encodeURIComponent(providerId)}/variants`
     );
     const data = await res.json();
     if (!res.ok) {

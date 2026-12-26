@@ -2,6 +2,9 @@ const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 // Ensure deterministic test env vars are set before importing crypto/server
@@ -19,6 +22,7 @@ const {
   sanitizeRawOrder,
   isDelayedShipping,
   describeProblem,
+  fetchShopOrderCount,
 } = app;
 
 describe('AES-256-GCM Token Encryption (crypto.js)', () => {
@@ -123,6 +127,69 @@ describe('Order Normalization & Shipping Delay Detection (server.js)', () => {
     assert.ok(alert);
     assert.equal(alert.type, 'delayed_shipping');
   });
+
+  it('counts all Printify orders via pagination total instead of capping at 10', async () => {
+    const origFetch = global.fetch;
+    let requestedUrl = null;
+    global.fetch = async (url) => {
+      requestedUrl = String(url);
+      return new Response(JSON.stringify({ total: 347, data: [{ id: 'only-one' }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    try {
+      const count = await fetchShopOrderCount('test-token', 'shop-1');
+      assert.equal(count, 347);
+      assert.match(requestedUrl, /\/shops\/shop-1\/orders\.json\?limit=1&page=1$/);
+    } finally {
+      global.fetch = origFetch;
+    }
+  });
+
+  it('walks every page when Printify omits pagination total', async () => {
+    const origFetch = global.fetch;
+    const urls = [];
+    global.fetch = async (url) => {
+      const u = new URL(String(url));
+      urls.push(u);
+      const page = Number(u.searchParams.get('page'));
+      const limit = Number(u.searchParams.get('limit'));
+      let data = [];
+      if (limit === 50) {
+        data = page === 1 ? new Array(50).fill({}) : [{}, {}];
+      } else {
+        data = [{}];
+      }
+      return new Response(JSON.stringify({ data }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    try {
+      const count = await fetchShopOrderCount('test-token', 'shop-2');
+      assert.equal(count, 52);
+      assert.equal(urls[0].searchParams.get('limit'), '1');
+      assert.equal(urls[1].searchParams.get('page'), '1');
+      assert.equal(urls[1].searchParams.get('limit'), '50');
+      assert.equal(urls[2].searchParams.get('page'), '2');
+    } finally {
+      global.fetch = origFetch;
+    }
+  });
+});
+
+describe('Built-in Daily Tips', () => {
+  it('returns product, YouTube and Instagram tips without any external AI call', () => {
+    const tips = app.buildStaticTips();
+    assert.match(tips.date, /^\d{4}-\d{2}-\d{2}$/);
+    assert.equal(tips.tips.length, 5);
+    assert.equal(tips.social.youtube.length, 5);
+    assert.equal(tips.social.instagram.length, 5);
+    assert.ok(tips.tips.every((t) => typeof t === 'string' && t.length > 0));
+  });
 });
 
 describe('HTTP Endpoints & Security Controls', () => {
@@ -212,13 +279,54 @@ describe('HTTP Endpoints & Security Controls', () => {
     assert.equal(res.status, 401);
   });
 
-  it('GET /dashboard.html loads with status 200', async () => {
+  it('GET /daily-tips rejects unauthorized users with 401', async () => {
+    const res = await fetch(`${baseUrl}/daily-tips`);
+    assert.equal(res.status, 401);
+  });
+
+  it('POST /auth/refresh validates the refresh token', async () => {
+    const missing = await fetch(`${baseUrl}/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(missing.status, 400);
+    assert.match((await missing.json()).message, /refresh token/i);
+  });
+
+  it('GET /dashboard.html loads with status 200 and without removed legacy sections', async () => {
     const res = await fetch(`${baseUrl}/dashboard.html`);
     assert.equal(res.status, 200);
     const html = await res.text();
     assert.match(html, /Sellytics/);
     assert.match(html, /dashboard\.js/);
     assert.match(html, /printifyCatalogSection/);
+    for (const removed of [
+      'supportModalBackdrop',
+      'Trending POD Mockup Ideas Carousel',
+      'tshirtScrollContainer',
+      'addStoreForm',
+      'connectNewStoreBtn',
+      'realtimeBadge',
+      'addStoreBtn',
+      'PINTEREST POD TRENDS CAROUSEL',
+      'uses Etsy',
+      'uses Etsy &amp; Printify APIs',
+      '[YOUR REAL NAME]',
+      '[YOUR ADDRESS]',
+    ]) {
+      assert.equal(html.includes(removed), false, `dashboard.html should not contain ${removed}`);
+    }
+  });
+
+  it('GET /impressum.html has no leftover placeholder text or Etsy API claim', async () => {
+    const res = await fetch(`${baseUrl}/impressum.html`);
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.equal(html.includes('[YOUR REAL NAME]'), false);
+    assert.equal(html.includes('[YOUR ADDRESS]'), false);
+    assert.equal(/uses Etsy/i.test(html), false);
+    assert.match(html, /Name: Sellytics/);
   });
 
   it('GET /api/printify/blueprints rejects unauthorized requests with 401', async () => {
@@ -248,6 +356,31 @@ describe('HTTP Endpoints & Security Controls', () => {
     const sw = await res.text();
     assert.equal(sw.includes('neumorphic.css'), false);
     assert.equal(sw.includes('pin-placeholder'), false);
+    assert.equal(sw.includes('/img/pin-'), false);
+    assert.match(sw, /sellytics-shell-v7/);
+  });
+
+  it('dashboard.js uses authFetch for API calls and keeps session refresh support', async () => {
+    const res = await fetch(`${baseUrl}/dashboard.js`);
+    assert.equal(res.status, 200);
+    const js = await res.text();
+    assert.match(js, /\/auth\/refresh/);
+    assert.match(js, /async function refreshAccessToken/);
+    assert.match(js, /async function authFetch/);
+    assert.equal(js.includes('addStoreBtn'), false);
+    assert.equal(js.includes('tshirtScrollContainer'), false);
+  });
+
+  it('store_connections migration enables RLS and guards shop_id from browser roles', () => {
+    const sql = fs.readFileSync(
+      path.join(__dirname, '..', 'supabase', 'migrations', '000_store_connections.sql'),
+      'utf8'
+    );
+    assert.match(sql, /enable row level security/i);
+    assert.match(sql, /create trigger store_connections_protect_fields/i);
+    assert.match(sql, /new\.shop_id is distinct from old\.shop_id/i);
+    assert.match(sql, /new\.shop_title is distinct from old\.shop_title/i);
+    assert.match(sql, /for select[\s\S]*?to authenticated[\s\S]*?auth\.uid\(\) = user_id/i);
   });
 });
 
@@ -282,12 +415,16 @@ describe('Optional Brevo Startup & Email Handling', () => {
     delete baseEnv.BREVO_API_KEY;
     delete baseEnv.EMAIL_FROM;
 
+    // Run the child outside the repo so dotenv cannot refill a deleted
+    // variable (such as CRON_SECRET) from the local .env file.
+    const serverPath = require.resolve('../server');
+    const childCwd = os.tmpdir();
     const okRun = spawnSync(
       process.execPath,
-      ['-e', "const { validateEnv } = require('./server'); validateEnv(); console.log('OK');"],
-      { env: baseEnv, encoding: 'utf8' }
+      ['-e', `const { validateEnv } = require(${JSON.stringify(serverPath)}); validateEnv(); console.log('OK');`],
+      { env: baseEnv, cwd: childCwd, encoding: 'utf8' }
     );
-    assert.equal(okRun.status, 0);
+    assert.equal(okRun.status, 0, okRun.stderr);
     assert.match(okRun.stdout, /OK/);
     assert.match(okRun.stderr, /WARN: Brevo email is not configured/);
 
@@ -295,8 +432,8 @@ describe('Optional Brevo Startup & Email Handling', () => {
     delete noCronEnv.CRON_SECRET;
     const failRun = spawnSync(
       process.execPath,
-      ['-e', "const { validateEnv } = require('./server'); validateEnv();"],
-      { env: noCronEnv, encoding: 'utf8' }
+      ['-e', `const { validateEnv } = require(${JSON.stringify(serverPath)}); validateEnv();`],
+      { env: noCronEnv, cwd: childCwd, encoding: 'utf8' }
     );
     assert.equal(failRun.status, 1);
     assert.match(failRun.stderr, /CRON_SECRET/);

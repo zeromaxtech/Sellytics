@@ -69,6 +69,11 @@ async function callAuth(endpoint, payload) {
 
     if (endpoint === '/login' && data.session) {
       localStorage.setItem('access_token', data.session.access_token);
+      if (data.session.refresh_token) {
+        localStorage.setItem('refresh_token', data.session.refresh_token);
+      } else {
+        localStorage.removeItem('refresh_token');
+      }
       window.location.href = '/dashboard.html';
     } else if (endpoint === '/register' && res.ok) {
       messageEl.textContent = 'Account created! Check your email to confirm, then click Log In.';

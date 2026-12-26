@@ -1,4 +1,4 @@
-FROM node:20-alpine
+FROM node:22-alpine
 
 WORKDIR /app
 
@@ -12,7 +12,7 @@ RUN npm ci --omit=dev
 # Copy application files
 COPY . .
 
-# Assign ownership to non-root 'node' user provided by node:20-alpine
+# Assign ownership to non-root 'node' user provided by node:22-alpine
 RUN chown -R node:node /app
 
 # Switch to non-root user for security

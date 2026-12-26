@@ -1,5 +1,5 @@
 -- Sellytics: live order feed for Printify webhooks.
--- Run once in the Supabase SQL editor (after 001_daily_tips.sql).
+-- Run once in the Supabase SQL editor (after 000_store_connections.sql and 001_daily_tips.sql).
 
 -- Fail early with an actionable message instead of creating a feed that
 -- cannot be joined to the existing auth-backed connection table.

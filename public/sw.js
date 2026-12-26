@@ -5,7 +5,7 @@
  * headers and cross-origin requests are always network-only, so a stale
  * cache can never show another user's data.
  */
-const CACHE_NAME = 'sellytics-shell-v6';
+const CACHE_NAME = 'sellytics-shell-v7';
 
 const APP_SHELL = [
   '/',
@@ -24,11 +24,6 @@ const APP_SHELL = [
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/img/logo.jpg',
-  '/img/pin-1.jpg',
-  '/img/pin-2.jpg',
-  '/img/pin-3.jpg',
-  '/img/pin-4.jpg',
-  '/img/pin-5.jpg',
 ];
 
 const APP_SHELL_PATHS = new Set(
@@ -38,6 +33,7 @@ const APP_SHELL_PATHS = new Set(
 // Every API route lives under these prefixes. They must never be cached.
 const API_PREFIXES = [
   '/api/',
+  '/auth/refresh',
   '/login',
   '/register',
   '/connect-printify',

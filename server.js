@@ -63,7 +63,7 @@ async function sendEmailBrevo({ to, subject, text, html, replyTo, senderName = '
 }
 
 const app = express();
-// Trust proxy (Render / Netlify / load balancers terminate TLS)
+// Trust proxy (Render / load balancers terminate TLS)
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
 
@@ -121,7 +121,7 @@ const strictAuthLimiter = rateLimit({
 });
 
 app.use(
-  ['/api/', '/shop-stats', '/orders', '/send-digest', '/delete-account', '/daily-tips', '/push', '/webhooks/register', '/public-config'],
+  ['/api/', '/auth/refresh', '/shop-stats', '/orders', '/send-digest', '/delete-account', '/daily-tips', '/push', '/webhooks/register', '/public-config'],
   apiLimiter
 );
 app.use(['/login', '/register', '/connect-printify'], strictAuthLimiter);
@@ -320,7 +320,7 @@ async function printifyRequest(path, token, options = {}) {
   const res = await fetch(`${PRINTIFY_BASE_URL}${path}`, {
     ...options,
     headers: { ...printifyHeaders(token), ...(options.headers || {}) },
-    // Keep webhook handling well inside Netlify's function timeout.
+    // Keep Printify API calls comfortably under the hosting request timeout.
     signal: AbortSignal.timeout(8000),
   });
 
@@ -358,41 +358,35 @@ async function getShopIdForConnection(token, connection) {
   return String(shop.id);
 }
 
-// Save the shop id with the user's own client first (respects RLS), then
-// fall back to the service role so webhook routing still works if the
-// store_connections update policy is missing.
-async function saveShopIdForConnection(userClient, userId, shop) {
+// Save the shop id with the service role only. Sellers must never be able
+// to point their connection at another shop; RLS and the store_connections
+// trigger block shop_id / shop_title updates from the browser entirely.
+async function saveShopIdForConnection(userId, shop) {
   const payload = { shop_id: String(shop.id), shop_title: shop.title };
 
-  const { error: userError } = await userClient
+  const adminClient = getAdminClient();
+  if (!adminClient) {
+    logEvent('warn', 'Could not save Printify shop id: service role key is not configured', {
+      userId,
+    });
+    return false;
+  }
+
+  const { error } = await adminClient
     .from('store_connections')
     .update(payload)
     .eq('user_id', userId)
     .eq('platform', 'printify');
 
-  if (!userError) return true;
-
-  const adminClient = getAdminClient();
-  if (adminClient) {
-    const { error: adminError } = await adminClient
-      .from('store_connections')
-      .update(payload)
-      .eq('user_id', userId)
-      .eq('platform', 'printify');
-
-    if (!adminError) return true;
+  if (error) {
     logEvent('warn', 'Could not save Printify shop id with service role', {
       userId,
-      error: adminError.message,
+      error: error.message,
     });
     return false;
   }
 
-  logEvent('warn', 'Could not save Printify shop id', {
-    userId,
-    error: userError.message,
-  });
-  return false;
+  return true;
 }
 
 function fetchPrintifyOrder(token, shopId, orderId) {
@@ -723,8 +717,7 @@ function todayString() {
   return new Date().toISOString().slice(0, 10);
 }
 
-// Evergreen fallback used when OpenRouter is missing, slow, or returns
-// an unusable answer. The dashboard must always have something to show.
+// Built-in seller tips. No external AI service or API key is required.
 const STATIC_TIPS = {
   productTips: [
     'Refresh one best-selling design in a new colourway instead of starting from scratch.',
@@ -758,135 +751,6 @@ function buildStaticTips() {
       instagram: STATIC_TIPS.instagramTips,
     },
   };
-}
-
-// ---------- Daily tips: stored in Supabase 'daily_tips' table (zero local file I/O) ----------
-async function readTipsFromDb(today) {
-  try {
-    const { data, error } = await supabase
-      .from('daily_tips')
-      .select('content')
-      .eq('date', today)
-      .maybeSingle();
-
-    if (error || !data) return null;
-    return data.content;
-  } catch (err) {
-    logEvent('error', 'Error reading daily tips from Supabase', { error: err.message });
-    return null;
-  }
-}
-
-// Last-known good tips, used as a fallback when today's generation fails.
-async function readLatestTipsFromDb() {
-  try {
-    const { data, error } = await supabase
-      .from('daily_tips')
-      .select('content')
-      .order('date', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    if (error || !data) return null;
-    return data.content;
-  } catch (err) {
-    logEvent('error', 'Error reading latest cached tips from Supabase', { error: err.message });
-    return null;
-  }
-}
-
-async function writeTipsToDb(today, content) {
-  const adminClient = getAdminClient() || supabase;
-  try {
-    const { error } = await adminClient.from('daily_tips').upsert(
-      {
-        date: today,
-        content: content,
-        created_at: new Date().toISOString(),
-      },
-      { onConflict: 'date' }
-    );
-    if (error) {
-      console.error('Error writing daily tips to Supabase:', error.message);
-    }
-  } catch (err) {
-    console.error('Error saving daily tips to Supabase:', err.message);
-  }
-}
-
-// Asks OpenRouter for 5 short, date-aware seller tips and caches them in Supabase.
-// No-op when today's tips already exist or the API key is not configured.
-async function generateDailyTips() {
-  if (!process.env.OPENROUTER_API_KEY) {
-    console.warn('OPENROUTER_API_KEY not set — skipping daily tips generation');
-    return null;
-  }
-
-  const today = todayString();
-  const existing = await readTipsFromDb(today);
-  if (existing) return existing;
-
-  const prompt =
-    `Today is ${new Date().toDateString()}. Give print-on-demand seller ` +
-    `guidance for this date and season. If any holidays or shopping events ` +
-    `fall within the next 8 weeks, mention them. Return ONLY a JSON object ` +
-    `with three keys, no markdown or explanation: "productTips" (an array of ` +
-    `5 short strings about what to build or sell next), "youtubeTips" (an ` +
-    `array of 5 short strings about growing reach on YouTube), and ` +
-    `"instagramTips" (an array of 5 short strings about growing reach on ` +
-    `Instagram).`;
-
-  try {
-    const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: process.env.OPENROUTER_MODEL || 'openai/gpt-4o-mini',
-        messages: [{ role: 'user', content: prompt }],
-      }),
-      // Never let a hung AI request hold the dashboard open.
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!res.ok) throw new Error(`OpenRouter request failed (status ${res.status})`);
-
-    const data = await res.json();
-    const text = data.choices?.[0]?.message?.content || '';
-    const match = text.match(/\{[\s\S]*\}/); // tolerate markdown code fences
-    const parsed = JSON.parse(match ? match[0] : text);
-
-    const isStringArray = (v) =>
-      Array.isArray(v) && v.length > 0 && v.every((t) => typeof t === 'string');
-
-    if (
-      !isStringArray(parsed.productTips) ||
-      !isStringArray(parsed.youtubeTips) ||
-      !isStringArray(parsed.instagramTips)
-    ) {
-      throw new Error('OpenRouter returned an unexpected tips format');
-    }
-
-    const payload = {
-      date: today,
-      tips: parsed.productTips.slice(0, 5),
-      social: {
-        youtube: parsed.youtubeTips.slice(0, 5),
-        instagram: parsed.instagramTips.slice(0, 5),
-      },
-    };
-
-    await writeTipsToDb(today, payload);
-    console.log(`Daily tips generated and saved for ${today}`);
-    return payload;
-  } catch (err) {
-    logEvent('error', 'Daily tips generation failed', {
-      error: err.message,
-      timeout: err.name === 'TimeoutError',
-    });
-    return null;
-  }
 }
 
 // ---------- Routes ----------
@@ -955,6 +819,44 @@ app.post('/login', async (req, res) => {
   }
 });
 
+// Refresh Supabase access tokens with the stored refresh token so
+// sessions do not die every hour while the dashboard is open.
+app.post('/auth/refresh', async (req, res) => {
+  const refreshToken = req.body?.refresh_token;
+  if (typeof refreshToken !== 'string' || !refreshToken.trim()) {
+    return res.status(400).json({ message: 'A refresh token is required.' });
+  }
+
+  try {
+    const { data, error } = await supabase.auth.refreshSession({
+      refresh_token: refreshToken.trim(),
+    });
+    if (error || !data?.session?.access_token) {
+      logEvent('warn', 'Token refresh rejected', {
+        requestId: req.id,
+        error: error?.message,
+      });
+      return res.status(401).json({ message: 'Session expired. Please log in again.' });
+    }
+
+    return res.json({
+      session: {
+        access_token: data.session.access_token,
+        refresh_token: data.session.refresh_token,
+        token_type: data.session.token_type,
+        expires_in: data.session.expires_in,
+        expires_at: data.session.expires_at,
+      },
+    });
+  } catch (err) {
+    logEvent('warn', 'Token refresh failed', {
+      requestId: req.id,
+      error: err.message,
+    });
+    return res.status(401).json({ message: 'Session expired. Please log in again.' });
+  }
+});
+
 app.post('/connect-printify', async (req, res) => {
   const authHeader = req.headers.authorization;
   const accessToken = authHeader?.split(' ')[1];
@@ -993,7 +895,7 @@ app.post('/connect-printify', async (req, res) => {
   // immediately. A token without shop read scope still connects fine.
   try {
     const shop = await getFirstShop(printifyToken);
-    await saveShopIdForConnection(userClient, user.id, shop);
+    await saveShopIdForConnection(user.id, shop);
   } catch (err) {
     logEvent('warn', 'Could not read Printify shops after connect', {
       userId: user.id,
@@ -1307,7 +1209,7 @@ app.get('/api/printify/blueprints/:blueprintId/providers/:providerId/variants', 
 
 // Shared by /shop-stats and /send-digest: loads the user's Printify
 // connection, decrypts the token, then fetches the first shop along
-// with its recent order count.
+// with its total order count.
 async function fetchShopData(userClient, userId) {
   let query = userClient
     .from('store_connections')
@@ -1337,18 +1239,54 @@ async function fetchShopData(userClient, userId) {
   // Remember which shop belongs to this user so incoming Printify
   // webhooks (which only carry shop_id) can be routed reliably.
   if (userId && connection.shop_id !== String(shop.id)) {
-    await saveShopIdForConnection(userClient, userId, shop);
+    await saveShopIdForConnection(userId, shop);
   }
-  const ordersRes = await fetch(
-    `https://api.printify.com/v1/shops/${shop.id}/orders.json?limit=10`,
-    { headers: { Authorization: `Bearer ${token}` } },
-  );
-  if (!ordersRes.ok) {
-    throw new Error(`Printify orders request failed (status ${ordersRes.status})`);
-  }
-  const orders = await ordersRes.json();
 
-  return { shop, orderCount: orders.data?.length || 0 };
+  const orderCount = await fetchShopOrderCount(token, shop.id);
+  return { shop, orderCount };
+}
+
+// Printify paginates orders. Counting only the first page of `orders.json`
+// caps the displayed number at the page size, so ask for the pagination
+// `total` first and fall back to walking every page when it is missing.
+async function fetchPrintifyOrdersPage(token, shopId, page, limit) {
+  const res = await fetch(
+    `https://api.printify.com/v1/shops/${encodeURIComponent(shopId)}/orders.json?limit=${limit}&page=${page}`,
+    {
+      headers: printifyHeaders(token),
+      signal: AbortSignal.timeout(8000),
+    },
+  );
+  if (!res.ok) {
+    throw new Error(`Printify orders request failed (status ${res.status})`);
+  }
+  return res.json();
+}
+
+async function fetchShopOrderCount(token, shopId) {
+  const first = await fetchPrintifyOrdersPage(token, shopId, 1, 1);
+  if (
+    first &&
+    first.total !== undefined &&
+    first.total !== null &&
+    first.total !== ''
+  ) {
+    const total = Number(first.total);
+    if (Number.isFinite(total) && total >= 0) return total;
+  }
+
+  // Fallback for responses without pagination metadata. 100 pages * 50
+  // orders is a 5,000-order safety cap so a malformed response cannot loop.
+  let count = 0;
+  const perPage = 50;
+  const maxPages = 100;
+  for (let page = 1; page <= maxPages; page += 1) {
+    const body = await fetchPrintifyOrdersPage(token, shopId, page, perPage);
+    const items = Array.isArray(body?.data) ? body.data : [];
+    count += items.length;
+    if (items.length < perPage) break;
+  }
+  return count;
 }
 
 app.get('/shop-stats', async (req, res) => {
@@ -1390,7 +1328,7 @@ async function sendDigestEmail(userClient, user) {
   await sendEmailBrevo({
     to: user.email,
     subject: `Sellytics — ${shopData.shop.title}`,
-    text: `Your shop "${shopData.shop.title}" has ${shopData.orderCount} recent orders.`,
+    text: `Your shop "${shopData.shop.title}" has ${shopData.orderCount} orders.`,
     senderName: 'Sellytics',
     replyTo: senderEmail,
   });
@@ -1466,7 +1404,7 @@ app.post('/delete-account', async (req, res) => {
   res.status(result.status).json({ message: result.message });
 });
 
-// ---------- Daily tips endpoint: serves from Supabase, generates if missing ----------
+// ---------- Daily tips endpoint: built-in seller playbook (no external AI) ----------
 app.get('/daily-tips', async (req, res) => {
   const accessToken = req.headers.authorization?.split(' ')[1];
   if (!accessToken) return res.status(401).json({ message: 'Not logged in' });
@@ -1481,37 +1419,7 @@ app.get('/daily-tips', async (req, res) => {
   const { data: { user } } = await userClient.auth.getUser(accessToken);
   if (!user) return res.status(401).json({ message: 'Invalid session' });
 
-  const today = todayString();
-  let cached = await readTipsFromDb(today);
-  let source = 'live';
-
-  if (!cached) {
-    // First request of the day: generate and save to Supabase
-    cached = await generateDailyTips();
-  }
-
-  if (!cached) {
-    // OpenRouter is unavailable, timed out or not configured. Serve the
-    // most recent cached tips, then the built-in evergreen tips.
-    cached = await readLatestTipsFromDb();
-    source = 'cache';
-  }
-
-  if (!cached) {
-    cached = buildStaticTips();
-    source = 'static';
-  }
-
-  res.json({
-    date: today,
-    tips: cached.tips || STATIC_TIPS.productTips,
-    social: cached.social || {
-      youtube: STATIC_TIPS.youtubeTips,
-      instagram: STATIC_TIPS.instagramTips,
-    },
-    fallback: source !== 'live',
-    source,
-  });
+  res.json(buildStaticTips());
 });
 
 // ---------- Shared digest runner for all connected users ----------
@@ -2251,9 +2159,6 @@ if (require.main === module) {
   const PORT = process.env.PORT || 3000;
   const HOST = '0.0.0.0';
   app.listen(PORT, HOST, () => console.log(`Server running on http://${HOST}:${PORT}`));
-
-  // Backfill daily tips on startup
-  generateDailyTips().catch((err) => console.error('Startup tips error:', err.message));
 }
 
 module.exports = app;
@@ -2261,7 +2166,6 @@ module.exports.app = app;
 module.exports.validateEnv = validateEnv;
 module.exports.isBrevoConfigured = isBrevoConfigured;
 module.exports.sendEmailBrevo = sendEmailBrevo;
-module.exports.generateDailyTips = generateDailyTips;
 module.exports.runDigestsForAllUsers = runDigestsForAllUsers;
 module.exports.sendDigestEmail = sendDigestEmail;
 module.exports.buildStaticTips = buildStaticTips;
@@ -2273,3 +2177,4 @@ module.exports.serializeOrder = serializeOrder;
 module.exports.sanitizeRawOrder = sanitizeRawOrder;
 module.exports.isDelayedShipping = isDelayedShipping;
 module.exports.describeProblem = describeProblem;
+module.exports.fetchShopOrderCount = fetchShopOrderCount;
